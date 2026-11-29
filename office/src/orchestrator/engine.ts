@@ -5,7 +5,7 @@ import { AgentReply } from "@/agents/schemas";
 import { buildConnectors, connectorStatuses, officeMode, type Connectors } from "@/connectors";
 import { adapterFromEnv, type PersistenceAdapter } from "@/db/adapters";
 import { Store } from "@/db/store";
-import type { AutonomyPolicy, Lead, OfficeSnapshot } from "@/domain/types";
+import type { AutonomyPolicy, Lead, OfficeSnapshot, PolicyPatch } from "@/domain/types";
 import { createRng, type Rng, uid } from "@/lib/sim";
 
 import { applyCallOutcome, registerReply } from "@/agents/behaviors";
@@ -21,11 +21,13 @@ export class Engine {
   readonly connectors: Connectors;
   readonly mode: "simulation" | "live";
   private rng: Rng;
+  private clock: () => Date;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<Listener>();
   private ticking = false;
 
-  constructor(opts: { adapter?: PersistenceAdapter; connectors?: Connectors; rng?: Rng; mode?: "simulation" | "live" } = {}) {
+  constructor(opts: { adapter?: PersistenceAdapter; connectors?: Connectors; rng?: Rng; mode?: "simulation" | "live"; clock?: () => Date } = {}) {
+    this.clock = opts.clock ?? (() => new Date());
     this.store = new Store(opts.adapter ?? adapterFromEnv());
     this.connectors = opts.connectors ?? buildConnectors();
     this.mode = opts.mode ?? officeMode();
@@ -39,7 +41,7 @@ export class Engine {
     if (this.ticking) return { ran: false, tick: await this.store.read((d) => d.counters.tick) };
     this.ticking = true;
     try {
-      const t = await this.store.mutate(async (d) => (await runTick(d, { rng: this.rng, connectors: this.connectors, mode: this.mode })).tick);
+      const t = await this.store.mutate(async (d) => (await runTick(d, { rng: this.rng, connectors: this.connectors, mode: this.mode, now: this.clock() })).tick);
       await this.broadcast();
       return { ran: true, tick: t };
     } finally {
@@ -88,10 +90,11 @@ export class Engine {
 
   // ------------------------------------------------------------ comandos
 
-  async setPolicy(patch: Partial<AutonomyPolicy>): Promise<AutonomyPolicy> {
+  async setPolicy(patch: PolicyPatch): Promise<AutonomyPolicy> {
     const p = await this.store.mutate((d) => {
       const t = { ...d.policy.thresholds, ...(patch.thresholds ?? {}) };
-      d.policy = { ...d.policy, ...patch, thresholds: t };
+      const timing = { ...d.policy.timing, ...(patch.timing ?? {}) };
+      d.policy = { ...d.policy, ...patch, thresholds: t, timing };
       d.policy.tickMs = Math.min(60_000, Math.max(250, d.policy.tickMs));
       d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: new Date().toISOString(), agentId: "director", type: "system",
         message: `Política actualizada: ${Object.keys(patch).join(", ")}` });
@@ -103,11 +106,20 @@ export class Engine {
   }
 
   async resolve(decisionId: string, optionId: string, note = ""): Promise<void> {
-    await this.store.mutate((d) => {
+    const toCrm = await this.store.mutate((d) => {
       resolveDecision(d, decisionId, optionId, "human", note);
       refreshStatuses(d);
+      return takeCrmPending(d);
     });
+    await this.flushCrm(toCrm);
     await this.broadcast();
+  }
+
+  /** Notifica al CRM los leads marcados (p.ej. ganados por aprobación humana). Fuera del mutex. */
+  private async flushCrm(leads: Lead[]): Promise<void> {
+    for (const lead of leads) {
+      try { await this.connectors.crm.push("won", lead); } catch (e) { console.error("[engine] CRM:", e); }
+    }
   }
 
   async setAgentPaused(agentId: string, paused: boolean, reason = "Pausa manual"): Promise<void> {
@@ -126,19 +138,27 @@ export class Engine {
   async command(agentId: string, message: string, saveAsRule: boolean): Promise<string> {
     const text = message.trim().slice(0, 2000);
     if (!text) throw new Error("Mensaje vacío");
-    const answer = await this.store.mutate(async (d) => {
+    // Fase 1 (con mutex): registrar la instrucción y preparar el contexto
+    const req = await this.store.mutate((d) => {
       const a = d.agents.find((x) => x.id === agentId);
       if (!a) throw new Error("Agente no encontrado");
       const now = new Date().toISOString();
       if (saveAsRule) addEntry(d, { category: "rule", title: `Instrucción para ${a.name}`, content: text, priority: 4, scope: [agentId] }, "humano", now);
       d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: now, agentId, type: "instruction", message: `Humano: ${text}`, payload: { saveAsRule } });
       const recent = d.events.filter((e) => e.agentId === agentId).slice(-12).map((e) => `- ${e.message}`).join("\n");
-      const r = await this.connectors.llm.complete({
+      return {
         system: `${a.systemPrompt}\nReglas propias: ${a.baseRules.join("; ")}\n\n${contextFor(d, agentId)}\n\n` +
           "Respondes a tu responsable humano en español, breve y concreto. No puedes saltarte políticas; si piden algo fuera de política, explica que se gestiona en la bandeja de decisiones.",
         prompt: `Estado: ${a.status}. Tarea actual: ${a.currentTask ?? "ninguna"}. KPI ${a.metrics.kpiLabel}: ${a.metrics.kpiValue}.\nActividad reciente:\n${recent}\n\nMensaje: ${text}`,
-        schema: AgentReply, schemaName: "AgentReply", effort: "low", maxTokens: 1200,
-      });
+      };
+    });
+    await this.broadcast();
+    // Fase 2 (sin mutex): la llamada al LLM no bloquea los ticks ni otras acciones
+    const r = await this.connectors.llm.complete({ ...req, schema: AgentReply, schemaName: "AgentReply", effort: "low", maxTokens: 1200 });
+    // Fase 3 (con mutex): registrar respuesta y coste
+    const answer = await this.store.mutate((d) => {
+      const a = d.agents.find((x) => x.id === agentId);
+      if (!a) throw new Error("Agente no encontrado");
       a.metrics.tokensTotal += r.tokens;
       a.metrics.costUsdTotal += r.costUsd;
       d.counters.costTodayUsd += r.costUsd;
@@ -161,15 +181,19 @@ export class Engine {
       const now = new Date().toISOString();
       let created = 0, duplicates = 0;
       const emails = new Set(d.leads.map((l) => l.email?.toLowerCase()).filter(Boolean));
+      const domainOf = (w?: string | null) => (w ? w.replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0]!.toLowerCase() : null);
+      const domains = new Set(d.leads.map((l) => domainOf(l.metadata.website as string | null)).filter(Boolean));
       if (!d.sources.some((s) => s.id === source)) d.sources.push({ id: source, name: source, active: true, quality: 0.9, leads: 0, sent: 0, bounces: 0, openedTick: d.counters.tick });
       for (const r of raw.slice(0, 500)) {
         if (!r.company?.trim()) continue;
-        if (r.email && emails.has(r.email.toLowerCase())) { duplicates++; continue; }
+        const dom = domainOf(r.website);
+        if ((r.email && emails.has(r.email.toLowerCase())) || (dom && domains.has(dom))) { duplicates++; continue; }
         if (r.email) emails.add(r.email.toLowerCase());
+        if (dom) domains.add(dom);
         const lead: Lead = {
           id: uid("lead"), company: r.company.trim().slice(0, 160), contact: r.contact ?? "", email: r.email ?? null, phone: r.phone ?? null,
           sector: r.sector ?? "desconocido", city: r.city ?? "", employees: r.employees ?? 0, channel: r.email ? "email" : "phone",
-          stage: "sourced", score: 0, source, variantId: null, touches: 0, lastTouchTick: null, lockedBy: null, lockUntilTick: null,
+          stage: "sourced", score: 0, source, variantId: null, touches: 0, lastTouchTick: null, lastTouchAt: null, lockedBy: null, lockUntilTick: null,
           history: [{ at: now, agentId: "prospector", action: "ingesta", detail: source }], metadata: { website: r.website ?? null },
           createdAt: now, updatedAt: now,
         };
@@ -208,6 +232,13 @@ export class Engine {
   }
 }
 
+/** Extrae los leads pendientes de notificar al CRM. */
+function takeCrmPending(d: import("@/domain/types").OfficeData): Lead[] {
+  const out: Lead[] = [];
+  for (const l of d.leads) if (l.metadata.crmPending) { delete l.metadata.crmPending; out.push(structuredClone(l)); }
+  return out;
+}
+
 /** Recalcula estados sin avanzar el tick (tras acciones humanas). */
 function refreshStatuses(d: import("@/domain/types").OfficeData) {
   const pending = new Set(d.decisions.filter((x) => x.status === "pending").map((x) => x.agentId));
@@ -224,9 +255,15 @@ const g = globalThis as unknown as { __officeEngine?: Engine; __officeBoot?: Pro
 
 export async function getEngine(): Promise<Engine> {
   if (!g.__officeEngine) {
-    g.__officeEngine = new Engine();
-    g.__officeBoot = g.__officeEngine.syncLoop();
+    const engine = new Engine();
+    g.__officeEngine = engine;
+    // Si el arranque falla (p.ej. base de datos caída), se descarta para reintentar en la próxima petición.
+    g.__officeBoot = engine.syncLoop().catch((e) => {
+      if (g.__officeEngine === engine) { g.__officeEngine = undefined; g.__officeBoot = undefined; }
+      throw e;
+    });
   }
+  const engine = g.__officeEngine;
   await g.__officeBoot;
-  return g.__officeEngine;
+  return engine;
 }

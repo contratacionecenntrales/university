@@ -19,7 +19,7 @@ export function TopBar({ snap, connected, filters, setFilters, onOpenBrain, onOp
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); } catch (e) { alert((e as Error).message); } finally { setBusy(false); } };
   const kpis: [string, string, string?][] = [
     [String(m.leadsTotal), "Leads en Vault"],
-    [String(m.sentToday), "Enviados hoy", `cuota ${snap.policy.dailySendCap}`],
+    [String(m.sentToday), snap.mode === "simulation" ? "Enviados (día sim.)" : "Enviados hoy", `cuota ${snap.policy.dailySendCap}`],
     [`${m.replyRatePct}%`, "Respuesta"],
     [`${m.bounceRatePct}%`, "Rebote", m.bounceRatePct > snap.policy.thresholds.bounceRatePct ? "alto" : undefined],
     [String(m.meetings), "Reuniones"],

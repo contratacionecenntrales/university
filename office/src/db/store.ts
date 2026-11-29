@@ -1,11 +1,14 @@
 import { buildAgents, defaultPolicy, seedBrain } from "@/domain/catalog";
 import type { AgentEvent, OfficeData } from "@/domain/types";
+import { takeArchived } from "@/orchestrator/autonomy";
 
 import { EVENT_RETENTION, type PersistenceAdapter } from "./adapters";
 
-export function todayKey(d = new Date()): string {
-  return d.toISOString().slice(0, 10);
-}
+const DEFAULT_SOURCES: OfficeData["sources"] = [
+  { id: "google-places", name: "Google Places API", active: true, quality: 0.97, leads: 0, sent: 0, bounces: 0, openedTick: 0 },
+  { id: "registro-mercantil", name: "Registro mercantil (BORME)", active: true, quality: 0.9, leads: 0, sent: 0, bounces: 0, openedTick: 0 },
+  { id: "inbound-web", name: "Formularios inbound", active: true, quality: 1, leads: 0, sent: 0, bounces: 0, openedTick: 0 },
+];
 
 export function createInitialData(now = new Date().toISOString()): OfficeData {
   return {
@@ -16,15 +19,46 @@ export function createInitialData(now = new Date().toISOString()): OfficeData {
     events: [],
     decisions: [],
     experiments: [],
-    sources: [
-      { id: "google-places", name: "Google Places API", active: true, quality: 0.97, leads: 0, sent: 0, bounces: 0, openedTick: 0 },
-      { id: "registro-mercantil", name: "Registro mercantil (BORME)", active: true, quality: 0.9, leads: 0, sent: 0, bounces: 0, openedTick: 0 },
-      { id: "inbound-web", name: "Formularios inbound", active: true, quality: 1, leads: 0, sent: 0, bounces: 0, openedTick: 0 },
-    ],
+    sources: structuredClone(DEFAULT_SOURCES),
     policy: defaultPolicy(),
-    counters: { tick: 0, day: todayKey(), sentToday: 0, costTodayUsd: 0, tokensToday: 0, costTotalUsd: 0 },
+    counters: {
+      tick: 0, day: "sim-0", sentToday: 0, costTodayUsd: 0, tokensToday: 0, costTotalUsd: 0,
+      healthResetTick: 0, cooldowns: {}, lastLeadFetchAt: null, lastSummaryAt: null, archived: {},
+    },
     suppression: [],
   };
+}
+
+/**
+ * Completa datos guardados por versiones anteriores (campos nuevos, agentes nuevos del catálogo)
+ * sin perder lo existente. Idempotente.
+ */
+export function migrate(raw: Partial<OfficeData>, now = new Date().toISOString()): OfficeData {
+  const base = createInitialData(now);
+  const d = { ...base, ...raw } as OfficeData;
+  d.version = 1;
+  d.policy = { ...base.policy, ...(raw.policy ?? {}), thresholds: { ...base.policy.thresholds, ...(raw.policy?.thresholds ?? {}) },
+    timing: { ...base.policy.timing, ...(raw.policy?.timing ?? {}) } };
+  d.counters = { ...base.counters, ...(raw.counters ?? {}) };
+  d.counters.cooldowns ??= {};
+  d.counters.archived ??= {};
+  d.sources = raw.sources?.length ? raw.sources : base.sources;
+  d.leads = (raw.leads ?? []).map((l) => ({ ...l, lastTouchAt: l.lastTouchAt ?? null, metadata: l.metadata ?? {}, history: l.history ?? [] }));
+  d.events = raw.events ?? [];
+  d.decisions = raw.decisions ?? [];
+  d.experiments = raw.experiments ?? [];
+  d.suppression = raw.suppression ?? [];
+  d.brain = raw.brain ?? base.brain;
+  // Agentes: se conservan los guardados (métricas, pausas) y se añaden los nuevos del catálogo.
+  // Posición, zona y textos vienen siempre del catálogo (pueden cambiar entre versiones).
+  const saved = new Map((raw.agents ?? []).map((a) => [a.id, a]));
+  d.agents = base.agents.map((def) => {
+    const s = saved.get(def.id);
+    if (!s) return def;
+    return { ...def, ...s, position: def.position, zone: def.zone, name: def.name, role: def.role, kind: def.kind,
+      metrics: { ...def.metrics, ...s.metrics, kpiLabel: def.metrics.kpiLabel } };
+  });
+  return d;
 }
 
 /**
@@ -34,6 +68,7 @@ export function createInitialData(now = new Date().toISOString()): OfficeData {
  */
 export class Store {
   private data: OfficeData | null = null;
+  private loading: Promise<OfficeData> | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private lastSaved = new Date(0).toISOString();
   private savedEventCount = 0;
@@ -43,17 +78,25 @@ export class Store {
 
   get adapterKind() { return this.adapter.kind; }
 
-  private async ensure(): Promise<OfficeData> {
-    if (!this.data) {
-      this.data = (await this.adapter.load()) ?? createInitialData();
-      this.savedEventCount = this.data.events.length;
-    }
-    return this.data;
+  /** Carga única aunque lleguen varias peticiones a la vez en el arranque. */
+  private ensure(): Promise<OfficeData> {
+    if (this.data) return Promise.resolve(this.data);
+    this.loading ??= (async () => {
+      const raw = await this.adapter.load();
+      const d = raw ? migrate(raw) : createInitialData();
+      this.data = d;
+      this.savedEventCount = d.events.length;
+      return d;
+    })().catch((e) => { this.loading = null; throw e; });
+    return this.loading;
   }
 
-  /** Lectura (no bloquea a otros lectores; espera a que acabe la mutación en curso). */
+  /**
+   * Lectura. No espera a la mutación en curso: en modo real un tick puede tardar
+   * (llamadas a webhooks) y la interfaz no debe congelarse. JS es monohilo, así que
+   * se lee un estado coherente entre dos pasos del tick.
+   */
   async read<T>(fn: (d: Readonly<OfficeData>) => T): Promise<T> {
-    await this.chain.catch(() => undefined);
     return fn(await this.ensure());
   }
 
@@ -81,19 +124,20 @@ export class Store {
     const since = this.lastSaved;
     const now = new Date().toISOString();
     const newEvents: AgentEvent[] = d.events.slice(this.savedEventCount);
-    await this.adapter.save(d, { since, newEvents, deletedBrainIds: this.deletedBrain });
+    await this.adapter.save(d, { since, newEvents, deletedBrainIds: this.deletedBrain, archivedLeadIds: takeArchived(d) });
     this.lastSaved = now;
     this.savedEventCount = d.events.length;
     this.deletedBrain = [];
   }
 
-  /** Reinicia a los datos semilla (útil en demo). */
+  /** Reinicia a los datos semilla (útil en demo). Borra también lo persistido. */
   reset(): Promise<void> {
-    return this.mutate((d) => {
-      const fresh = createInitialData();
-      for (const id of d.brain.map((b) => b.id)) this.deletedBrain.push(id);
-      Object.assign(d, fresh);
+    return this.mutate(async (d) => {
+      await this.adapter.clear();
+      Object.assign(d, createInitialData());
       this.savedEventCount = 0;
+      this.lastSaved = new Date(0).toISOString();
+      this.deletedBrain = [];
     });
   }
 }

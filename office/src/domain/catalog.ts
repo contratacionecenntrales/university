@@ -208,6 +208,9 @@ export function defaultPolicy(): AutonomyPolicy {
     dailyBudgetUsd: 20,
     thresholds: { bounceRatePct: 4, spamRatePct: 0.5, replyRateDropPct: 40, minSampleForAB: 60 },
     directorEveryTicks: 5,
+    maxActiveLeads: 2500,
+    simTicksPerDay: 240,
+    timing: { followupAfterHours: 72, callRetryAfterHours: 24, closeAfterMeetingHours: 24, leadFetchEveryMinutes: 60, directorSummaryEveryHours: 6 },
   };
 }
 

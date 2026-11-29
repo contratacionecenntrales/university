@@ -7,6 +7,7 @@ Cada lead DEBE traer su `source` (trazabilidad RGPD).
 
 from __future__ import annotations
 
+from typing import Literal
 from urllib.parse import urlparse
 
 from pydantic import BaseModel
@@ -14,7 +15,8 @@ from sqlalchemy.orm import Session
 
 from ..audit import log_run
 from ..guardrails import is_personal_email, is_suppressed, normalize_email
-from ..models import Lead
+from .. import state
+from ..models import Lead, LeadEvent
 
 
 class LeadIn(BaseModel):
@@ -26,6 +28,9 @@ class LeadIn(BaseModel):
     phone: str | None = None
     contact_name: str | None = None
     notes: str | None = None
+    # Etapa con la que llega el lead. "reunion" = ya tiene reunión agendada (p. ej. desde la oficina
+    # virtual): entra directo a esa etapa y NO pasa por cualificación ni por el primer email en frío.
+    stage: Literal["nuevo", "reunion"] = "nuevo"
 
 
 def _domain(website: str | None, email: str | None) -> str | None:
@@ -64,12 +69,17 @@ def ingest(session: Session, leads: list[LeadIn], source: str, campaign: str | N
         if not email:
             stats["invalid"] += 1  # sin email no hay canal de outbound
             continue
-        session.add(Lead(
+        lead = Lead(
             company=item.company.strip(), email=email, website=item.website, domain=domain,
             sector=item.sector, city=item.city, phone=item.phone, contact_name=item.contact_name,
             notes=item.notes, source=source, campaign=campaign,
-        ))
+        )
+        session.add(lead)
         session.flush()
+        if item.stage == "reunion":
+            lead.state = state.REUNION
+            session.add(LeadEvent(lead_id=lead.id, from_state=None, to_state=state.REUNION, actor="captacion",
+                                  note=f"llega con reunión agendada ({source})"))
         stats["created"] += 1
     log_run(session, "captacion", "ingest", decision="ok", detail={"source": source, **stats})
     return stats

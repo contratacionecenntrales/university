@@ -158,12 +158,40 @@ npm run dev            # http://localhost:3000
 Otros comandos:
 
 ```bash
-npm test               # 15 tests del motor (Vitest)
 npm run typecheck
 npm run build && npm start   # producción
 npm run tick -- 10     # 10 ciclos desde la terminal (cron)
 npm run reset          # vuelve a los datos semilla (¡borra todo!)
+npm run soak           # 5 semillas × 2000 ticks informando de invariantes rotas
 ```
+
+### Pruebas
+
+| Comando | Qué cubre |
+|---|---|
+| `npm test` | **62 pruebas** (+3 de Postgres si hay base de datos): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
+| `npm run test:integration` | Compila y arranca el servidor de producción: **18 pruebas de API** (auth, validación, SSE, decisiones, webhooks con secreto, persistencia tras reiniciar) y **13 E2E en Chromium** (mapa, ficha, chat, decisiones, Shared Brain, Lead Vault, autonomía, filtros, zoom/arrastre, móvil, modo claro, cero errores de consola) |
+| `TEST_DATABASE_URL=postgresql://… npm run test:postgres` | Adaptador Postgres contra una base real: ida y vuelta, archivado, poda, auditoría completa de eventos, reinicio |
+
+Las **invariantes** (`tests/invariants.ts`) definen lo que nunca puede pasar, por ejemplo:
+- leads duplicados o atascados sin nadie que los atienda;
+- emails a personas dadas de baja;
+- decisiones críticas resueltas por la autonomía;
+- más de un experimento en curso;
+- locks caducados sin liberar.
+
+### Tiempo: simulación frente a modo real
+
+- **Simulación:** el tiempo corre en ticks. Cada `simTicksPerDay` ticks (240 por defecto) empieza un
+  "día" nuevo, que reinicia la cuota de envíos y el presupuesto. Los seguimientos, reintentos de
+  llamada y cierres se miden en ticks.
+- **Modo real:** los plazos son horas reales (`policy.timing`): seguimiento a las 72 h, reintento de
+  llamada a las 24 h, cierre 24 h después de la reunión, consulta de fuentes cada 60 min y resumen
+  del Director cada 6 h. El día es el de Madrid, y las llamadas solo se hacen de lunes a viernes de
+  9 a 19 h. Así, el ritmo del motor no altera el negocio.
+- **Archivado:** por encima de `maxActiveLeads` (2.500), los leads **cerrados** más antiguos salen de
+  la memoria. Los totales se conservan, la lista de supresión no se toca nunca y en Postgres se
+  mueven a `leads_archive`, sin borrarse.
 
 El estado se guarda en `data/office.json`. Para Supabase/Postgres usa `STORAGE_DRIVER=postgres` y
 `DATABASE_URL`: las tablas `office_docs` y `office_events` se crean solas.
@@ -194,7 +222,7 @@ defines su variable; si no, sigue simulado. El estado de cada uno aparece en ⚙
 | Voz | `VOICE_WEBHOOK_URL` | Recibe `{leadId,phone,contact,company,script}`. El resultado vuelve a `/api/webhooks/events` |
 | Calendario | `CALENDAR_WEBHOOK_URL` | Recibe `{leadId,email,contact,company}` y devuelve `{booked,slot}` (Cal.com, Google Calendar) |
 | CRM | `CRM_WEBHOOK_URL` | Recibe `{event,lead}` para `meeting_booked`, `won`, `lost` y `unsubscribed` |
-| Backend agencia (Python) | `AGENCY_API_URL` + `AGENCY_API_KEY` | Cuando se agenda una reunión, envía el lead a `POST /api/leads/ingest` del backend Python, con su catálogo, presupuestos y políticas |
+| Backend agencia (Python) | `AGENCY_API_URL` + `AGENCY_API_KEY` | Cuando se agenda una reunión, envía el lead a `POST /api/leads/ingest` del backend Python **en la etapa `reunion`**, para que no reciba un email en frío. Requiere email: los contactos solo telefónicos se quedan en la oficina |
 
 **Desenlaces reales → la oficina** (`POST /api/webhooks/events`, cabecera `x-webhook-secret`):
 

@@ -124,3 +124,17 @@ def test_llm_budget_stops_work(session, phase):
     report = jarvis.tick(session)
     assert report["qualified"] == 0
     assert report["stopped"] == "presupuesto IA agotado"
+
+
+def test_lead_with_meeting_skips_cold_outreach(session, phase):
+    """Un lead que llega con reunión agendada (oficina virtual) no recibe un primer email en frío."""
+    phase(2)
+    stats = prospector.ingest(session, [prospector.LeadIn(company="Clínica Puente", email="info@clinicapuente.es",
+                                                          sector="clínica dental", stage="reunion")], source="oficina-virtual")
+    assert stats["created"] == 1
+    lead = session.query(Lead).one()
+    assert lead.state == "reunion"
+    jarvis.tick(session)
+    assert lead.state == "reunion"
+    assert session.query(Message).filter_by(lead_id=lead.id).count() == 0
+    assert mailer.OUTBOX == []

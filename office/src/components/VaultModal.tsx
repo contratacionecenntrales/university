@@ -37,7 +37,7 @@ export function VaultModal({ open, onClose, snap }: { open: boolean; onClose: ()
   const by = snap.metrics.byStage;
 
   return (
-    <Modal open={open} onClose={() => { setDetail(null); onClose(); }} title={`🗄 Lead Vault · ${snap.vault.total} leads · ${snap.vault.suppressed} en lista de supresión`} wide>
+    <Modal open={open} onClose={() => { setDetail(null); onClose(); }} title={`🗄 Lead Vault · ${snap.vault.total} activos${snap.vault.archived ? ` · ${snap.vault.archived} archivados` : ""} · ${snap.vault.suppressed} en supresión`} wide>
       {detail ? (
         <div className="space-y-3">
           <Button onClick={() => setDetail(null)}>← Volver</Button>

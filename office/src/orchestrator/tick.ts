@@ -2,7 +2,7 @@
 import { BEHAVIORS, RUN_ORDER, processReplies } from "@/agents/behaviors";
 import type { Connectors } from "@/connectors/types";
 import type { OfficeData } from "@/domain/types";
-import type { Rng } from "@/lib/sim";
+import { type Rng, uid } from "@/lib/sim";
 
 import { runAutonomy } from "./autonomy";
 import { type TickCtx, fail } from "./context";
@@ -53,7 +53,7 @@ export function updateStatuses(ctx: TickCtx): void {
     else if (a.status === "idle" && !ctx.work.has(a.id) && a.currentTask && !a.currentTask.startsWith("Esperando")) a.currentTask = null;
     a.lastHeartbeat = ctx.now;
     if (prev !== a.status && (a.status === "paused" || prev === "paused")) {
-      ctx.d.events.push({ id: `ev_${ctx.tick}_${a.id}`, tick: ctx.tick, timestamp: ctx.now, agentId: a.id, type: "status_change",
+      ctx.d.events.push({ id: uid("ev"), tick: ctx.tick, timestamp: ctx.now, agentId: a.id, type: "status_change",
         message: `${a.name}: ${prev} → ${a.status}${a.pausedReason ? ` (${a.pausedReason})` : ""}` });
     }
   }

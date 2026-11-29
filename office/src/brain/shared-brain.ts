@@ -89,7 +89,10 @@ export function findScript(d: Readonly<OfficeData>, agentId: string, objection: 
     precio: ["caro", "precio", "presupuesto", "coste"], proveedor: ["proveedor", "ya tenemos"],
     tiempo: ["tiempo", "ocupad"], email: ["escriban", "email", "correo"],
   };
-  for (const e of entriesFor(d, agentId).filter((x) => x.category === "script")) {
+  // Solo scripts de objeciones (etiqueta "objecion" o título "Objeción: …"): evita falsos positivos
+  // como "contactar" ⊃ "cta" con el script de llamada a la acción.
+  const isObjectionScript = (x: SharedBrainEntry) => x.category === "script" && (x.tags.includes("objecion") || norm(x.title).startsWith("objecion"));
+  for (const e of entriesFor(d, agentId).filter(isObjectionScript)) {
     if (norm(e.title).includes(o) || o.includes(norm(e.title).replace(/^objecion: /, "").replace(/[«»"]/g, ""))) return e;
     for (const tag of e.tags) {
       const words = keywords[tag] ?? [norm(tag)];

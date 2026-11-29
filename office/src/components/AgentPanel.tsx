@@ -31,11 +31,13 @@ export function AgentPanel({ agentId, version, onClose }: { agentId: string | nu
   }, []);
 
   useEffect(() => { setChat([]); setDetail(null); if (agentId) void load(agentId); }, [agentId, load]);
-  // refresco al llegar nuevas instantáneas (máx. 1 por segundo)
+  // Refresco al llegar nuevas instantáneas: máx. 1 por segundo, con llamada final garantizada
+  // (si no, la última actualización tras una ráfaga se perdería).
   useEffect(() => {
-    if (!agentId || Date.now() - last.current < 1000) return;
-    last.current = Date.now();
-    void load(agentId);
+    if (!agentId) return;
+    const wait = Math.max(0, 1000 - (Date.now() - last.current));
+    const t = setTimeout(() => { last.current = Date.now(); void load(agentId); }, wait);
+    return () => clearTimeout(t);
   }, [version, agentId, load]);
 
   const a = detail?.agent;

@@ -132,10 +132,11 @@ export function OfficeMap({ snap, selected, onSelect, onOpenBrain, onOpenVault, 
 
   return (
     <div className="relative">
-      <svg ref={svgRef} viewBox={`${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}`} className="block h-auto w-full touch-none select-none"
+      <svg ref={svgRef} viewBox={`${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}`} className="block h-auto w-full touch-pan-y select-none"
         role="img" aria-label="Mapa isométrico de la oficina virtual"
-        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}>
-        <g transform={`translate(${view.tx} ${view.ty}) scale(${view.k})`} style={{ transformOrigin: `${bounds.x}px ${bounds.y}px` }}>
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp} onPointerCancel={() => { drag.current = null; }}>
+        {/* Zoom anclado a la esquina del viewBox, calculado explícitamente (sin transform-origin CSS, que Safari ignora en SVG) */}
+        <g transform={`translate(${bounds.x + view.tx - view.k * bounds.x} ${bounds.y + view.ty - view.k * bounds.y}) scale(${view.k})`}>
           {/* Suelos de zona */}
           {snap.zones.map((z) => {
             const { x, y } = z.origin, { w, h } = z.size;
@@ -184,7 +185,7 @@ export function OfficeMap({ snap, selected, onSelect, onOpenBrain, onOpenVault, 
               </g>
             ))}
             <text x={vx} y={vy - 52} textAnchor="middle" fontSize={11} fontWeight={800} fill="#38bdf8" letterSpacing="0.06em">LEAD VAULT</text>
-            <text x={vx} y={vy + 28} textAnchor="middle" fontSize={12} fontWeight={700} fill="var(--text)">{snap.vault.total} leads</text>
+            <text x={vx} y={vy + 28} textAnchor="middle" fontSize={12} fontWeight={700} fill="var(--text)">{snap.vault.total + snap.vault.archived} leads</text>
             <text x={vx} y={vy + 42} textAnchor="middle" fontSize={10.5} fill="var(--muted)">{snap.vault.qualified} cualif. · {snap.vault.inPipeline} en curso</text>
           </g>
 

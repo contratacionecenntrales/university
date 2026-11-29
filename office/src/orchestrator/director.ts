@@ -5,7 +5,7 @@ import { channelHealth } from "@/agents/behaviors";
 import { contextFor } from "@/brain/shared-brain";
 import { buildAgents } from "@/domain/catalog";
 
-import { agent, charge, createDecision, emit, fail, type TickCtx } from "./context";
+import { agent, charge, cooldown, createDecision, emit, fail, waited, type TickCtx } from "./context";
 
 /** Tasa de respuesta en una ventana de ticks [from, to). */
 export function replyRate(ctx: Pick<TickCtx, "d">, from: number, to: number): { sent: number; replies: number; rate: number } {
@@ -34,7 +34,8 @@ export async function runDirector(ctx: TickCtx): Promise<void> {
   const prev = replyRate(ctx, ctx.tick - 2 * W, ctx.tick - W);
   if (cur.sent >= 40 && prev.sent >= 40 && prev.rate > 0) {
     const drop = ((prev.rate - cur.rate) / prev.rate) * 100;
-    if (drop >= p.thresholds.replyRateDropPct) {
+    // Enfriamiento: una vez avisado, no se repite durante 2 ventanas (aunque se elija "esperar").
+    if (drop >= p.thresholds.replyRateDropPct && cooldown(ctx, "reply-drop", W * 2)) {
       me.metrics.kpiValue++;
       emit(ctx, { agentId: id, type: "anomaly", message: `Respuesta cae un ${drop.toFixed(0)}% (${(prev.rate * 100).toFixed(1)}% → ${(cur.rate * 100).toFixed(1)}%)` });
       createDecision(ctx, {
@@ -49,11 +50,12 @@ export async function runDirector(ctx: TickCtx): Promise<void> {
     }
   }
 
-  // 2) Presupuesto diario
-  if (ctx.d.counters.costTodayUsd >= p.dailyBudgetUsd * 0.8) {
+  // 2) Presupuesto diario: un aviso al 80% y otro al 100%, una sola vez por día
+  const level = ctx.d.counters.costTodayUsd >= p.dailyBudgetUsd ? 100 : ctx.d.counters.costTodayUsd >= p.dailyBudgetUsd * 0.8 ? 80 : 0;
+  if (level && p.dailyBudgetUsd > 0 && cooldown(ctx, `budget-${level}-${ctx.d.counters.day}`, Number.MAX_SAFE_INTEGER)) {
     me.metrics.kpiValue++;
     createDecision(ctx, {
-      agentId: id, kind: "alert", risk: ctx.d.counters.costTodayUsd >= p.dailyBudgetUsd ? "high" : "low", dedupeKey: "budget",
+      agentId: id, kind: "alert", risk: level === 100 ? "high" : "low", dedupeKey: "budget",
       title: `Gasto diario al ${Math.round((ctx.d.counters.costTodayUsd / p.dailyBudgetUsd) * 100)}% del presupuesto`,
       context: `Llevamos ${ctx.d.counters.costTodayUsd.toFixed(2)} $ de ${p.dailyBudgetUsd} $. Al 100% el Autonomy Engine pausa los agentes que generan coste.`,
       options: [
@@ -112,8 +114,12 @@ export async function runDirector(ctx: TickCtx): Promise<void> {
     me.learningUntilTick = ctx.tick + 2;
   }
 
-  // 6) Resumen con LLM cada 10 ciclos de dirección (barato y acotado)
-  if ((ctx.tick / p.directorEveryTicks) % 10 === 0) {
+  // 6) Resumen con LLM: cada 10 ciclos en simulación; cada N horas en modo real (coste acotado)
+  const summaryDue = ctx.mode === "simulation"
+    ? (ctx.tick / p.directorEveryTicks) % 10 === 0
+    : waited(ctx, { tick: null, at: ctx.d.counters.lastSummaryAt }, 0, p.timing.directorSummaryEveryHours);
+  if (summaryDue) {
+    ctx.d.counters.lastSummaryAt = ctx.now;
     try {
       const metrics = { reply: cur, meetings: ctx.d.leads.filter((l) => l.stage === "meeting").length, costToday: ctx.d.counters.costTodayUsd, health: h };
       const r = await ctx.connectors.llm.complete({

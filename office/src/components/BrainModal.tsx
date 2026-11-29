@@ -10,7 +10,8 @@ import { Button, Chip, inputCls, Modal } from "./ui";
 const CATS: { id: BrainCategory; label: string }[] = [
   { id: "rule", label: "Reglas" }, { id: "knowledge", label: "Conocimiento" }, { id: "script", label: "Scripts" }, { id: "learning", label: "Aprendizajes" },
 ];
-const EMPTY = { category: "rule" as BrainCategory, title: "", content: "", priority: 3, scope: "all" };
+// scope: "all" | id de agente | "__keep__" (mantener el ámbito actual de varios agentes al editar)
+const EMPTY = { category: "rule" as BrainCategory, title: "", content: "", priority: 3, scope: "all", keepScope: null as string[] | null };
 
 export function BrainModal({ open, onClose, agents, version }: { open: boolean; onClose: () => void; agents: Agent[]; version: number }) {
   const [entries, setEntries] = useState<SharedBrainEntry[]>([]);
@@ -28,8 +29,8 @@ export function BrainModal({ open, onClose, agents, version }: { open: boolean; 
 
   const submit = async () => {
     setErr(null);
-    const payload = { category: form.category, title: form.title, content: form.content, priority: form.priority as 1 | 2 | 3 | 4 | 5,
-      scope: form.scope === "all" ? "all" : [form.scope] };
+    const scope = form.scope === "all" ? "all" : form.scope === "__keep__" && form.keepScope ? form.keepScope : [form.scope];
+    const payload = { category: form.category, title: form.title, content: form.content, priority: form.priority as 1 | 2 | 3 | 4 | 5, scope };
     try {
       if (editing) await api(`/api/brain/${editing}`, "PATCH", payload);
       else await api("/api/brain", "POST", payload);
@@ -65,7 +66,8 @@ export function BrainModal({ open, onClose, agents, version }: { open: boolean; 
                 <p className="text-sm text-muted">{e.content}</p>
                 <div className="mt-2 flex gap-1.5">
                   <Button className="px-2 py-1 text-xs" onClick={() => patch(e.id, { active: !e.active })}>{e.active ? "Desactivar" : "Activar"}</Button>
-                  <Button className="px-2 py-1 text-xs" onClick={() => { setEditing(e.id); setForm({ category: e.category, title: e.title, content: e.content, priority: e.priority, scope: e.scope === "all" ? "all" : e.scope[0]! }); }}>Editar</Button>
+                  <Button className="px-2 py-1 text-xs" onClick={() => { setEditing(e.id); setForm({ category: e.category, title: e.title, content: e.content, priority: e.priority,
+                    scope: e.scope === "all" ? "all" : e.scope.length > 1 ? "__keep__" : e.scope[0]!, keepScope: e.scope === "all" ? null : e.scope }); }}>Editar</Button>
                   <Button className="px-2 py-1 text-xs" variant="danger" onClick={() => remove(e.id)}>Eliminar</Button>
                 </div>
               </li>
@@ -85,6 +87,9 @@ export function BrainModal({ open, onClose, agents, version }: { open: boolean; 
           </div>
           <select className={inputCls} value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })} aria-label="Ámbito">
             <option value="all">Todos los agentes</option>
+            {form.keepScope && form.keepScope.length > 1 && (
+              <option value="__keep__">Actual: {form.keepScope.map((s) => names.get(s) ?? s).join(", ")}</option>
+            )}
             {agents.map((a) => <option key={a.id} value={a.id}>Solo {a.name}</option>)}
           </select>
           <input className={inputCls} placeholder="Título" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />

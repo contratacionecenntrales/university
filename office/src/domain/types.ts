@@ -112,6 +112,8 @@ export interface Lead {
   variantId: string | null;
   touches: number;
   lastTouchTick: number | null;
+  /** Fecha real del último contacto (los plazos en modo real se miden en horas, no en ticks). */
+  lastTouchAt: string | null;
   /** Lock para que dos agentes no trabajen el mismo lead a la vez. */
   lockedBy: string | null;
   lockUntilTick: number | null;
@@ -201,6 +203,8 @@ export interface Experiment {
   variants: Variant[];
   winnerId: string | null;
   startedTick: number;
+  /** Tras "ampliar muestra": no se vuelve a evaluar hasta que cada variante alcance estos envíos. */
+  reviewAfterSent?: number;
 }
 
 export interface LeadSourceInfo {
@@ -234,11 +238,38 @@ export interface AutonomyPolicy {
     minSampleForAB: number;
   };
   directorEveryTicks: number;
+  /** Máximo de leads en memoria: por encima se archivan los cerrados más antiguos. */
+  maxActiveLeads: number;
+  /** Simulación: cuántos ticks dura un "día" (cuota y presupuesto diarios se reinician). */
+  simTicksPerDay: number;
+  /** Modo real: plazos en horas (en simulación se usan ticks equivalentes). */
+  timing: {
+    followupAfterHours: number;
+    callRetryAfterHours: number;
+    closeAfterMeetingHours: number;
+    leadFetchEveryMinutes: number;
+    directorSummaryEveryHours: number;
+  };
 }
+
+/** Cambio parcial de política (los objetos anidados también admiten parciales). */
+export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing">> & {
+  thresholds?: Partial<AutonomyPolicy["thresholds"]>;
+  timing?: Partial<AutonomyPolicy["timing"]>;
+};
 
 export interface Counters {
   tick: number;
+  /** Clave del día actual: fecha real (modo real) o "sim-N" (simulación). */
   day: string;
+  /** Las métricas de salud del canal solo cuentan eventos posteriores a este tick (se reinicia al reanudar). */
+  healthResetTick: number;
+  /** Último tick en que se emitió cada alerta (enfriamiento para no repetirlas). */
+  cooldowns: Record<string, number>;
+  lastLeadFetchAt: string | null;
+  lastSummaryAt: string | null;
+  /** Leads cerrados que se archivaron fuera de la memoria activa, por etapa final. */
+  archived: Partial<Record<LeadStage, number>>;
   sentToday: number;
   costTodayUsd: number;
   tokensToday: number;
@@ -286,7 +317,7 @@ export interface OfficeSnapshot {
   sources: LeadSourceInfo[];
   policy: AutonomyPolicy;
   metrics: GlobalMetrics;
-  vault: { total: number; qualified: number; inPipeline: number; suppressed: number };
+  vault: { total: number; qualified: number; inPipeline: number; suppressed: number; archived: number };
   recentEvents: AgentEvent[];
   connectors: ConnectorStatus[];
 }

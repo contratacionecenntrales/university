@@ -9,6 +9,7 @@ import { channelHealth } from "@/agents/behaviors";
 export function globalMetrics(d: Readonly<OfficeData>): GlobalMetrics {
   const byStage = Object.fromEntries(LEAD_STAGES.map((s) => [s, 0])) as Record<LeadStage, number>;
   for (const l of d.leads) byStage[l.stage]++;
+  for (const [stage, n] of Object.entries(d.counters.archived ?? {})) byStage[stage as LeadStage] += n ?? 0;
   const agentsByStatus = Object.fromEntries(AGENT_STATUSES.map((s) => [s, 0])) as Record<AgentStatus, number>;
   for (const a of d.agents) agentsByStatus[a.status]++;
   let sent = 0, replies = 0;
@@ -19,7 +20,7 @@ export function globalMetrics(d: Readonly<OfficeData>): GlobalMetrics {
   const h = channelHealth({ d: d as OfficeData });
   return {
     tick: d.counters.tick,
-    leadsTotal: d.leads.length,
+    leadsTotal: d.leads.length + Object.values(d.counters.archived ?? {}).reduce((a, b) => a + (b ?? 0), 0),
     byStage,
     sentToday: d.counters.sentToday,
     replyRatePct: sent ? Math.round((replies / sent) * 1000) / 10 : 0,
@@ -48,6 +49,7 @@ export function buildSnapshot(d: Readonly<OfficeData>, mode: "simulation" | "liv
     metrics: m,
     vault: {
       total: d.leads.length,
+      archived: Object.values(d.counters.archived ?? {}).reduce((a, b) => a + (b ?? 0), 0),
       qualified: m.byStage.qualified,
       inPipeline: m.byStage.contacted + m.byStage.replied + m.byStage.meeting,
       suppressed: d.suppression.length,

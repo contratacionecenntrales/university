@@ -5,7 +5,7 @@ import { contextFor, findScript, upsertByTitle } from "@/brain/shared-brain";
 import type { AgentKind, Experiment, Lead, Variant } from "@/domain/types";
 import { SECTOR_AFFINITY, uid } from "@/lib/sim";
 import {
-  agent, charge, claim, createDecision, did, emit, fail, isSuppressed, moveLead, queue, release, suppress, type TickCtx,
+  agent, charge, claim, createDecision, did, emit, fail, isSuppressed, moveLead, queue, release, suppress, waited, type TickCtx,
 } from "@/orchestrator/context";
 
 import { ObjectionResponse, VariantDraft } from "./schemas";
@@ -88,20 +88,25 @@ const prospector: Behavior = async (ctx, id) => {
     agent(ctx, id).currentTask = "Vault lleno: esperando a outreach";
     return;
   }
+  // En modo real no se martillea la fuente: una consulta cada `leadFetchEveryMinutes`.
+  if (ctx.mode === "live" && !waited(ctx, { tick: null, at: ctx.d.counters.lastLeadFetchAt }, 0,
+    ctx.d.policy.timing.leadFetchEveryMinutes / 60) && ctx.d.counters.lastLeadFetchAt) return;
   const source = ctx.rng.pick(sources);
   try {
+    ctx.d.counters.lastLeadFetchAt = ctx.now;
     const r = await ctx.connectors.leadSource.fetch(source.id, cap(ctx, id) * 2);
     charge(ctx, id, r);
     let created = 0;
     const domains = new Set(ctx.d.leads.map((l) => domainOf(l)).filter(Boolean));
     for (const raw of r.leads) {
+      if (!raw || typeof raw.company !== "string" || !raw.company.trim()) continue; // dato de fuente inválido
       const dom = raw.email ? raw.email.split("@")[1]?.toLowerCase() : raw.website?.replace(/^https?:\/\//, "").split("/")[0];
       if (dom && domains.has(dom)) continue; // duplicado
       if (dom) domains.add(dom);
       ctx.d.leads.push({
         id: uid("lead"), company: raw.company, contact: raw.contact ?? "", email: raw.email ?? null, phone: raw.phone ?? null,
         sector: raw.sector, city: raw.city, employees: raw.employees ?? 0, channel: "email", stage: "sourced", score: 0,
-        source: source.id, variantId: null, touches: 0, lastTouchTick: null, lockedBy: null, lockUntilTick: null,
+        source: source.id, variantId: null, touches: 0, lastTouchTick: null, lastTouchAt: null, lockedBy: null, lockUntilTick: null,
         history: [{ at: ctx.now, agentId: id, action: "captado", detail: source.name }],
         metadata: { website: raw.website ?? null }, createdAt: ctx.now, updatedAt: ctx.now,
       });
@@ -216,6 +221,14 @@ const copywriter: Behavior = async (ctx, id) => {
   } catch (e) { fail(ctx, id, e); }
 };
 
+function findVariant(ctx: TickCtx, id: string): Variant | undefined {
+  for (const e of ctx.d.experiments) {
+    const v = e.variants.find((x) => x.id === id);
+    if (v) return v;
+  }
+  return undefined;
+}
+
 function render(template: string, lead: Lead): string {
   return template.replaceAll("{{contacto}}", lead.contact || "").replaceAll("{{empresa}}", lead.company)
     .replaceAll("{{sector}}", lead.sector).replaceAll("{{ciudad}}", lead.city).replace(/ ,/g, ",");
@@ -233,15 +246,16 @@ const sequencer: Behavior = async (ctx, id) => {
   const firsts = queue(ctx, id, (l) => l.stage === "qualified" && l.channel === "email" && !!l.email, budget);
   budget -= firsts.length;
   const followups = budget > 0 ? queue(ctx, id, (l) => l.stage === "contacted" && l.touches < 3 && !l.metadata.simReplyAt
-    && l.lastTouchTick !== null && ctx.tick - l.lastTouchTick >= 8, budget) : [];
+    && l.lastTouchTick !== null && waited(ctx, { tick: l.lastTouchTick, at: l.lastTouchAt }, 8, p.timing.followupAfterHours), budget) : [];
 
   for (const lead of [...firsts, ...followups]) {
     try {
       if (isSuppressed(ctx.d, lead)) { moveLead(ctx, lead, "unsubscribed", id, "en lista de bajas"); continue; }
-      const variant = lead.variantId ? variants.find((v) => v.id === lead.variantId) ?? variants[0]!
-        : variants.reduce((a, b) => (a.sent <= b.sent ? a : b));
-      const source = ctx.d.sources.find((s) => s.id === lead.source);
       const isFollow = lead.touches > 0;
+      // Un seguimiento mantiene la variante con la que se abrió la conversación (si no, el A/B se contamina).
+      const original = lead.variantId ? findVariant(ctx, lead.variantId) : undefined;
+      const variant = isFollow && original ? original : variants.reduce((a, b) => (a.sent <= b.sent ? a : b));
+      const source = ctx.d.sources.find((s) => s.id === lead.source);
       const r = await ctx.connectors.email.send({
         leadId: lead.id, to: lead.email!, variantId: variant.id,
         subject: isFollow ? `Re: ${variant.subject}` : variant.subject, body: render(BODY, lead),
@@ -250,7 +264,7 @@ const sequencer: Behavior = async (ctx, id) => {
       charge(ctx, id, r);
       ctx.d.counters.sentToday++;
       if (source) source.sent++;
-      lead.variantId = variant.id;
+      if (!isFollow) lead.variantId = variant.id;
       if (r.status === "bounced") {
         variant.bounces++;
         if (source) source.bounces++;
@@ -262,6 +276,7 @@ const sequencer: Behavior = async (ctx, id) => {
       if (!isFollow) variant.sent++;
       lead.touches++;
       lead.lastTouchTick = ctx.tick;
+      lead.lastTouchAt = ctx.now;
       emit(ctx, { agentId: id, type: "email_sent", message: `${isFollow ? "Seguimiento" : "Email"} a ${lead.company} (${variant.label})`,
         payload: { leadId: lead.id, variantId: variant.id, followup: isFollow }, costUsd: r.costUsd });
       if (!isFollow) moveLead(ctx, lead, "contacted", id, variant.label);
@@ -311,7 +326,8 @@ const messenger: Behavior = async (ctx, id) => {
       { rng: ctx.rng, variantReplyRate: 0.35, sourceQuality: 1, sectorAffinity: affinity(lead.sector) });
       charge(ctx, id, r);
       lead.metadata.whatsapp = true;
-      if (r.simulated?.replyInTicks || r.status === "queued") lead.metadata.warm = true;
+      // Si contesta por WhatsApp, la Agenda puede proponer hueco directamente.
+      if (r.simulated?.replyInTicks) lead.metadata.readyToBook = true;
       lead.history.push({ at: ctx.now, agentId: id, action: "whatsapp", detail: "conversación abierta (consentimiento por respuesta)" });
       did(ctx, id, `WhatsApp a ${lead.company}`);
       agent(ctx, id).metrics.kpiValue++;
@@ -322,8 +338,10 @@ const messenger: Behavior = async (ctx, id) => {
 /** Tasa de rebote/spam en los últimos N envíos (ventana deslizante sobre eventos). */
 export function channelHealth(ctx: Pick<TickCtx, "d">, window = 120) {
   let sent = 0, bounces = 0, spam = 0;
+  const from = ctx.d.counters.healthResetTick ?? 0;
   for (let i = ctx.d.events.length - 1; i >= 0 && sent < window; i--) {
     const e = ctx.d.events[i]!;
+    if (e.tick <= from) break; // tras reanudar el canal, la salud se mide desde cero
     if (e.type === "email_sent" && !e.payload?.followup) sent++;
     else if (e.type === "email_bounced") { bounces++; sent++; }
     else if (e.type === "spam_complaint") spam++;
@@ -385,7 +403,7 @@ const abTester: Behavior = async (ctx, id) => {
   agent(ctx, id).metrics.kpiValue = ctx.d.experiments.length;
   if (!exp || exp.variants.length < 2) return;
   const [a, b] = [...exp.variants].sort((x, y) => y.replies / Math.max(1, y.sent) - x.replies / Math.max(1, x.sent)) as [Variant, Variant];
-  const min = ctx.d.policy.thresholds.minSampleForAB;
+  const min = Math.max(ctx.d.policy.thresholds.minSampleForAB, exp.reviewAfterSent ?? 0);
   if (a.sent < min || b.sent < min) {
     if (ctx.tick % 4 === 0) did(ctx, id, `Midiendo ${exp.name}: ${a.sent + b.sent}/${min * 2} envíos`, 0);
     return;
@@ -424,23 +442,29 @@ const abTester: Behavior = async (ctx, id) => {
 
 // =============================================================== CALLING
 
-function businessHours(ctx: TickCtx): boolean {
+export function businessHours(ctx: Pick<TickCtx, "mode" | "now">): boolean {
   if (ctx.mode === "simulation") return true; // el tiempo simulado no sigue el reloj real
-  const h = Number(new Intl.DateTimeFormat("es-ES", { hour: "numeric", hour12: false, timeZone: "Europe/Madrid" }).format(new Date()));
-  const day = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "Europe/Madrid" }).format(new Date());
+  const now = new Date(ctx.now); // reloj del tick (inyectable en tests), no el del sistema
+  const h = Number(new Intl.DateTimeFormat("es-ES", { hour: "numeric", hour12: false, timeZone: "Europe/Madrid" }).format(now));
+  const day = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "Europe/Madrid" }).format(now);
   return h >= 9 && h < 19 && !["Sat", "Sun"].includes(day);
 }
 
 const caller: Behavior = async (ctx, id) => {
   if (!businessHours(ctx)) { agent(ctx, id).currentTask = "Fuera de horario de llamadas"; return; }
+  const t = ctx.d.policy.timing;
   const targets = queue(ctx, id, (l) => !!l.phone && !l.metadata.readyToBook && !l.metadata.objection && Number(l.metadata.callAttempts ?? 0) < 3
-    && !l.metadata.callQueued && (l.stage === "replied" || (l.stage === "qualified" && l.channel === "phone" && l.score >= 70)), cap(ctx, id));
+    && !l.metadata.callQueued && (l.stage === "replied" || (l.stage === "qualified" && l.channel === "phone" && l.score >= 70))
+    && waited(ctx, { tick: l.metadata.lastCallTick as number | undefined, at: l.metadata.lastCallAt as string | undefined }, 3, t.callRetryAfterHours),
+  cap(ctx, id));
   for (const lead of targets) {
     try {
       const scripts = contextFor(ctx.d, id);
       const r = await ctx.connectors.voice.call(lead, scripts, { rng: ctx.rng, variantReplyRate: 0, sourceQuality: 1, sectorAffinity: affinity(lead.sector) });
       charge(ctx, id, r);
       lead.metadata.callAttempts = Number(lead.metadata.callAttempts ?? 0) + 1;
+      lead.metadata.lastCallTick = ctx.tick;
+      lead.metadata.lastCallAt = ctx.now;
       emit(ctx, { agentId: id, type: "call", message: `Llamada a ${lead.company}: ${r.outcome}${r.objection ? ` («${r.objection}»)` : ""}`,
         payload: { leadId: lead.id, outcome: r.outcome, durationSec: r.durationSec }, costUsd: r.costUsd });
       applyCallOutcome(ctx, lead, r.outcome, r.objection);
@@ -494,22 +518,33 @@ const objectionHandler: Behavior = async (ctx, id) => {
           { id: "drop", label: "Descartar lead", description: "Marcar como perdido", action: { type: "noop" } },
         ],
       });
-      lead.metadata.objectionDecision = dec?.id ?? "dup";
+      lead.metadata.objectionDecision = dec.id; // si ya había una igual pendiente, se enlaza a esa
       did(ctx, id, `Objeción nueva escalada: «${objection}»`);
     } catch (e) { fail(ctx, id, e); } finally { release(lead); }
   }
 };
 
 const scheduler: Behavior = async (ctx, id) => {
-  const ready = queue(ctx, id, (l) => l.stage === "replied" && (l.metadata.readyToBook === true
-    || (!l.phone && l.metadata.positive === true && !l.metadata.bookAttempted)), cap(ctx, id));
+  // Candidatos: interesados (llamada/WhatsApp) o respuestas positivas por email sin teléfono
+  // o cuyo teléfono no contesta tras 3 intentos (se agenda por email).
+  const ready = queue(ctx, id, (l) => l.stage === "replied" && !l.metadata.objection && (l.metadata.readyToBook === true
+    || (l.metadata.positive === true && !l.metadata.bookAttempted && (!l.phone || Number(l.metadata.callAttempts ?? 0) >= 3))), cap(ctx, id));
   for (const lead of ready) {
     try {
-      lead.metadata.bookAttempted = true;
-      if (lead.metadata.readyToBook !== true && !ctx.rng.chance(0.55)) { release(lead); continue; }
+      if (lead.metadata.readyToBook !== true) {
+        lead.metadata.bookAttempted = true;
+        if (!ctx.rng.chance(0.55)) { moveLead(ctx, lead, "lost", id, "no concreta reunión por email"); continue; }
+        lead.metadata.readyToBook = true; // aceptó reunión: si no hay hueco, los reintentos siguen por esta vía
+      }
       const r = await ctx.connectors.calendar.book(lead);
       charge(ctx, id, r);
-      if (!r.booked) { lead.history.push({ at: ctx.now, agentId: id, action: "agenda", detail: "sin hueco, reintento" }); delete lead.metadata.bookAttempted; continue; }
+      if (!r.booked) {
+        const fails = Number(lead.metadata.bookFails ?? 0) + 1;
+        lead.metadata.bookFails = fails;
+        if (fails >= 3) moveLead(ctx, lead, "lost", id, "sin hueco tras 3 intentos");
+        else lead.history.push({ at: ctx.now, agentId: id, action: "agenda", detail: `sin hueco, reintento ${fails}/3` });
+        continue;
+      }
       lead.metadata.meetingAt = r.slot;
       lead.metadata.meetingTick = ctx.tick;
       moveLead(ctx, lead, "meeting", id, r.slot ? new Date(r.slot).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" }) : undefined);
@@ -522,8 +557,10 @@ const scheduler: Behavior = async (ctx, id) => {
 };
 
 const closer: Behavior = async (ctx, id) => {
+  const t = ctx.d.policy.timing;
   const due = queue(ctx, id, (l) => l.stage === "meeting" && !l.metadata.offerDecision
-    && ctx.tick - Number(l.metadata.meetingTick ?? ctx.tick) >= 8, cap(ctx, id));
+    && waited(ctx, { tick: Number(l.metadata.meetingTick ?? ctx.tick), at: l.metadata.meetingAt as string | undefined }, 8, t.closeAfterMeetingHours),
+  cap(ctx, id));
   let won = 0, closed = 0;
   for (const lead of due) {
     if (lead.score >= 90 && lead.employees >= 35 && !lead.metadata.offerAsked) {
@@ -537,7 +574,7 @@ const closer: Behavior = async (ctx, id) => {
           { id: "no", label: "Sin descuento", description: "Mantener tarifa estándar", recommended: true, action: { type: "approve_lead_offer", leadId: lead.id, approved: false } },
         ],
       });
-      lead.metadata.offerDecision = dec?.id ?? "dup";
+      lead.metadata.offerDecision = dec.id;
       did(ctx, id, `Pidiendo aprobación de oferta para ${lead.company}`);
       release(lead);
       continue;

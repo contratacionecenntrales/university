@@ -76,8 +76,12 @@ function execute(d: OfficeData, action: DecisionAction, dec: Decision, now: stri
       }
       return;
     }
-    case "extend_experiment":
-      return; // el experimento sigue "running"
+    case "extend_experiment": {
+      // Se sigue midiendo hasta duplicar la muestra actual: evita volver a preguntar en el tick siguiente.
+      const exp = d.experiments.find((e) => e.id === action.experimentId);
+      if (exp) exp.reviewAfterSent = Math.max(...exp.variants.map((v) => v.sent)) * 2;
+      return;
+    }
     case "add_brain_entry":
       addEntry(d, { ...action.entry }, dec.agentId, now);
       return;
@@ -86,6 +90,7 @@ function execute(d: OfficeData, action: DecisionAction, dec: Decision, now: stri
       if (!lead) return;
       if (action.approved) {
         lead.stage = "won";
+        lead.metadata.crmPending = "won"; // el motor lo notifica al CRM tras resolver
         lead.history.push({ at: now, agentId: "closer", action: "meeting → won", detail: "descuento aprobado por humano" });
       } else {
         lead.metadata.offerDecision = null;

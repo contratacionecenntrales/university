@@ -59,6 +59,18 @@ export function AutonomyModal({ open, onClose, snap }: { open: boolean; onClose:
         <Field label="Caída de respuesta que alerta (%)"><input type="number" min={0} className={inputCls} value={t.replyRateDropPct} onChange={(e) => setP({ ...p, thresholds: { ...t, replyRateDropPct: num(e.target.value) } })} /></Field>
         <Field label="Muestra mínima A/B por variante"><input type="number" min={10} className={inputCls} value={t.minSampleForAB} onChange={(e) => setP({ ...p, thresholds: { ...t, minSampleForAB: num(e.target.value) } })} /></Field>
         <Field label="Director audita cada (ticks)"><input type="number" min={1} className={inputCls} value={p.directorEveryTicks} onChange={(e) => setP({ ...p, directorEveryTicks: num(e.target.value) })} /></Field>
+        <Field label="Ticks por día simulado" hint="En simulación, la cuota y el presupuesto diarios se reinician cada N ticks.">
+          <input type="number" min={10} className={inputCls} value={p.simTicksPerDay} onChange={(e) => setP({ ...p, simTicksPerDay: num(e.target.value) })} />
+        </Field>
+        <Field label="Leads activos máximos" hint="Por encima se archivan los cerrados más antiguos.">
+          <input type="number" min={100} className={inputCls} value={p.maxActiveLeads} onChange={(e) => setP({ ...p, maxActiveLeads: num(e.target.value) })} />
+        </Field>
+        <Field label="Seguimiento tras (horas, modo real)">
+          <input type="number" min={1} className={inputCls} value={p.timing.followupAfterHours} onChange={(e) => setP({ ...p, timing: { ...p.timing, followupAfterHours: num(e.target.value) } })} />
+        </Field>
+        <Field label="Resumen del Director cada (horas, modo real)">
+          <input type="number" min={1} className={inputCls} value={p.timing.directorSummaryEveryHours} onChange={(e) => setP({ ...p, timing: { ...p.timing, directorSummaryEveryHours: num(e.target.value) } })} />
+        </Field>
       </div>
       <h3 className="mb-2 mt-5 text-sm font-semibold">Conectores</h3>
       <ul className="grid gap-1.5 text-xs sm:grid-cols-2">

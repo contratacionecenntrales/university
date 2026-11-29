@@ -9,8 +9,10 @@ import type { OfficeData } from "@/domain/types";
  */
 export interface PersistenceAdapter {
   readonly kind: "json" | "postgres" | "memory";
-  load(): Promise<OfficeData | null>;
+  load(): Promise<Partial<OfficeData> | null>;
   save(data: OfficeData, meta: SaveMeta): Promise<void>;
+  /** Borra todo lo persistido (reinicio). */
+  clear(): Promise<void>;
 }
 
 export interface SaveMeta {
@@ -19,6 +21,8 @@ export interface SaveMeta {
   /** Eventos nuevos desde el último guardado. */
   newEvents: OfficeData["events"];
   deletedBrainIds: string[];
+  /** Leads cerrados que salieron de la memoria activa (Postgres los mueve a archivo, no los borra). */
+  archivedLeadIds: string[];
 }
 
 /** Máximo de eventos que se conservan en memoria / fichero JSON. */
@@ -31,6 +35,7 @@ export class MemoryAdapter implements PersistenceAdapter {
   snapshot: OfficeData | null = null;
   async load() { return this.snapshot ? structuredClone(this.snapshot) : null; }
   async save(data: OfficeData) { this.snapshot = structuredClone(data); }
+  async clear() { this.snapshot = null; }
 }
 
 // ---------------------------------------------------------------- JSON (por defecto)
@@ -39,12 +44,22 @@ export class JsonFileAdapter implements PersistenceAdapter {
   readonly kind = "json" as const;
   constructor(private readonly file: string) {}
 
-  async load(): Promise<OfficeData | null> {
+  async load(): Promise<Partial<OfficeData> | null> {
+    let text: string;
     try {
-      return JSON.parse(await fs.readFile(this.file, "utf8")) as OfficeData;
+      text = await fs.readFile(this.file, "utf8");
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw e;
+    }
+    try {
+      return JSON.parse(text) as Partial<OfficeData>;
+    } catch {
+      // Fichero corrupto (p.ej. disco lleno a mitad de escritura antigua): se aparta y se empieza de cero.
+      const backup = `${this.file}.corrupt-${Date.now()}`;
+      await fs.rename(this.file, backup);
+      console.error(`[store] ${this.file} no es JSON válido; copia guardada en ${backup}`);
+      return null;
     }
   }
 
@@ -54,57 +69,73 @@ export class JsonFileAdapter implements PersistenceAdapter {
     await fs.writeFile(tmp, JSON.stringify({ ...data, events: data.events.slice(-EVENT_RETENTION) }));
     await fs.rename(tmp, this.file); // escritura atómica
   }
+
+  async clear(): Promise<void> {
+    await fs.rm(this.file, { force: true });
+  }
 }
 
 // ---------------------------------------------------------------- PostgreSQL / Supabase
 
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS office_docs (
+    collection text NOT NULL, id text NOT NULL, data jsonb NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (collection, id));
+  CREATE TABLE IF NOT EXISTS office_events (
+    id text PRIMARY KEY, tick integer NOT NULL, ts timestamptz NOT NULL, agent_id text NOT NULL,
+    type text NOT NULL, message text NOT NULL, payload jsonb, cost_usd double precision, tokens integer);
+  CREATE INDEX IF NOT EXISTS office_events_agent_idx ON office_events (agent_id, ts DESC);`;
+
 /**
  * Guarda cada entidad como documento JSONB (colección + id) y los eventos en
  * una tabla de solo-inserción (auditoría completa sin límite de retención).
+ * Los leads archivados pasan a la colección "leads_archive" (no se borran).
  * Válido para Supabase: usa la cadena de conexión del pooler en DATABASE_URL.
  */
 export class PostgresAdapter implements PersistenceAdapter {
   readonly kind = "postgres" as const;
   private pool: import("pg").Pool | null = null;
+  private ready: Promise<import("pg").Pool> | null = null;
   constructor(private readonly url: string) {}
 
-  private async db() {
-    if (!this.pool) {
+  private db(): Promise<import("pg").Pool> {
+    this.ready ??= (async () => {
       const { Pool } = await import("pg");
       this.pool = new Pool({ connectionString: this.url, max: 4 });
-      await this.pool.query(`
-        CREATE TABLE IF NOT EXISTS office_docs (
-          collection text NOT NULL, id text NOT NULL, data jsonb NOT NULL,
-          updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (collection, id));
-        CREATE TABLE IF NOT EXISTS office_events (
-          id text PRIMARY KEY, tick integer NOT NULL, ts timestamptz NOT NULL, agent_id text NOT NULL,
-          type text NOT NULL, message text NOT NULL, payload jsonb, cost_usd double precision, tokens integer);
-        CREATE INDEX IF NOT EXISTS office_events_agent_idx ON office_events (agent_id, ts DESC);`);
-    }
-    return this.pool;
+      await this.pool.query(SCHEMA);
+      return this.pool;
+    })().catch((e) => { this.ready = null; throw e; });
+    return this.ready;
   }
 
-  async load(): Promise<OfficeData | null> {
+  async close(): Promise<void> {
+    await this.pool?.end();
+    this.pool = null;
+    this.ready = null;
+  }
+
+  async load(): Promise<Partial<OfficeData> | null> {
     const db = await this.db();
-    const { rows } = await db.query<{ collection: string; data: unknown }>("SELECT collection, data FROM office_docs");
+    const { rows } = await db.query<{ collection: string; data: unknown }>(
+      "SELECT collection, data FROM office_docs WHERE collection <> 'leads_archive'");
     if (!rows.length) return null;
     const by = (c: string) => rows.filter((r) => r.collection === c).map((r) => r.data);
-    const meta = (by("meta")[0] ?? {}) as Pick<OfficeData, "policy" | "counters" | "suppression">;
-    const ev = await db.query("SELECT * FROM office_events ORDER BY ts DESC LIMIT $1", [EVENT_RETENTION]);
+    const meta = (by("meta")[0] ?? {}) as Partial<Pick<OfficeData, "policy" | "counters" | "suppression">>;
+    const ev = await db.query("SELECT * FROM office_events ORDER BY ts DESC, tick DESC LIMIT $1", [EVENT_RETENTION]);
+    const leads = (by("leads") as OfficeData["leads"]).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return {
-      version: 1,
       agents: by("agents") as OfficeData["agents"],
-      brain: by("brain") as OfficeData["brain"],
-      leads: by("leads") as OfficeData["leads"],
-      decisions: by("decisions") as OfficeData["decisions"],
-      experiments: by("experiments") as OfficeData["experiments"],
+      brain: (by("brain") as OfficeData["brain"]).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+      leads,
+      decisions: (by("decisions") as OfficeData["decisions"]).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.createdTick - b.createdTick),
+      experiments: (by("experiments") as OfficeData["experiments"]).sort((a, b) => a.startedTick - b.startedTick),
       sources: by("sources") as OfficeData["sources"],
       policy: meta.policy, counters: meta.counters, suppression: meta.suppression ?? [],
       events: ev.rows.reverse().map((r) => ({
         id: r.id, tick: r.tick, timestamp: new Date(r.ts).toISOString(), agentId: r.agent_id, type: r.type,
         message: r.message, payload: r.payload ?? undefined, costUsd: r.cost_usd ?? undefined, tokens: r.tokens ?? undefined,
       })),
-    };
+    } as Partial<OfficeData>;
   }
 
   async save(data: OfficeData, meta: SaveMeta): Promise<void> {
@@ -112,38 +143,54 @@ export class PostgresAdapter implements PersistenceAdapter {
     const client = await db.connect();
     try {
       await client.query("BEGIN");
+      // Upsert por lotes: una sola sentencia por colección
       const upsert = async (collection: string, docs: { id: string }[]) => {
-        for (const d of docs) {
-          await client.query(
-            `INSERT INTO office_docs (collection, id, data) VALUES ($1,$2,$3)
-             ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
-            [collection, d.id, JSON.stringify(d)]);
-        }
+        if (!docs.length) return;
+        await client.query(
+          `INSERT INTO office_docs (collection, id, data)
+           SELECT $1, x->>'id', x FROM jsonb_array_elements($2::jsonb) AS x
+           ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
+          [collection, JSON.stringify(docs)]);
       };
       await upsert("agents", data.agents);
       await upsert("brain", data.brain);
-      await upsert("decisions", data.decisions);
       await upsert("experiments", data.experiments);
       await upsert("sources", data.sources);
       await upsert("leads", data.leads.filter((l) => l.updatedAt > meta.since));
       await upsert("meta", [{ id: "meta", policy: data.policy, counters: data.counters, suppression: data.suppression } as never]);
+      // Decisiones: se sincroniza el conjunto exacto (la autonomía poda las resueltas antiguas)
+      await upsert("decisions", data.decisions);
+      await client.query("DELETE FROM office_docs WHERE collection='decisions' AND NOT (id = ANY($1))", [data.decisions.map((x) => x.id)]);
       if (meta.deletedBrainIds.length) {
         await client.query("DELETE FROM office_docs WHERE collection='brain' AND id = ANY($1)", [meta.deletedBrainIds]);
       }
-      for (const e of meta.newEvents) {
+      if (meta.archivedLeadIds.length) {
+        await client.query(
+          `INSERT INTO office_docs (collection, id, data)
+             SELECT 'leads_archive', id, data FROM office_docs WHERE collection='leads' AND id = ANY($1)
+           ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data`, [meta.archivedLeadIds]);
+        await client.query("DELETE FROM office_docs WHERE collection='leads' AND id = ANY($1)", [meta.archivedLeadIds]);
+      }
+      if (meta.newEvents.length) {
         await client.query(
           `INSERT INTO office_events (id, tick, ts, agent_id, type, message, payload, cost_usd, tokens)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`,
-          [e.id, e.tick, e.timestamp, e.agentId, e.type, e.message, e.payload ? JSON.stringify(e.payload) : null,
-            e.costUsd ?? null, e.tokens ?? null]);
+           SELECT e.id, e.tick, e."timestamp", e."agentId", e.type, e.message, e.payload, e."costUsd", e.tokens
+           FROM jsonb_to_recordset($1::jsonb) AS e(id text, tick int, "timestamp" timestamptz, "agentId" text, type text,
+             message text, payload jsonb, "costUsd" double precision, tokens int)
+           ON CONFLICT (id) DO NOTHING`, [JSON.stringify(meta.newEvents)]);
       }
       await client.query("COMMIT");
     } catch (err) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => undefined);
       throw err;
     } finally {
       client.release();
     }
+  }
+
+  async clear(): Promise<void> {
+    const db = await this.db();
+    await db.query("TRUNCATE office_docs, office_events");
   }
 }
 

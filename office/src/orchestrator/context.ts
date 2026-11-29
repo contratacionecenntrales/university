@@ -107,8 +107,12 @@ export interface NewDecision {
   dedupeKey?: string;
 }
 
-export function createDecision(ctx: TickCtx, input: NewDecision): Decision | null {
-  if (input.dedupeKey && ctx.d.decisions.some((x) => x.status === "pending" && x.id.endsWith(`:${input.dedupeKey}`))) return null;
+/** Crea una decisión. Si ya hay una pendiente con la misma `dedupeKey`, devuelve esa (no duplica). */
+export function createDecision(ctx: TickCtx, input: NewDecision): Decision {
+  if (input.dedupeKey) {
+    const existing = ctx.d.decisions.find((x) => x.status === "pending" && x.id.endsWith(`:${input.dedupeKey}`));
+    if (existing) return existing;
+  }
   const dec: Decision = {
     id: `${uid("dec")}${input.dedupeKey ? `:${input.dedupeKey}` : ""}`,
     agentId: input.agentId, kind: input.kind, title: input.title, context: input.context, options: input.options,
@@ -132,4 +136,34 @@ export function resumeAgent(d: OfficeData, agentId: string): void {
   if (!a) return;
   a.pausedBy = null;
   a.pausedReason = null;
+  // Al reanudar el envío, la salud del canal se vuelve a medir desde cero: si no, los rebotes
+  // antiguos de la ventana volverían a pausarlo en el siguiente tick.
+  if (agentId === "sequencer") d.counters.healthResetTick = d.counters.tick;
+}
+
+// ---------------------------------------------------------------- tiempo
+
+/**
+ * ¿Ha pasado el plazo? En simulación se mide en ticks; en modo real, en horas reales
+ * (un seguimiento a las 72 h no puede depender de lo rápido que gire el motor).
+ */
+export function waited(ctx: TickCtx, since: { tick: number | null | undefined; at: string | null | undefined },
+  simTicks: number, liveHours: number): boolean {
+  if (ctx.mode === "simulation") return since.tick == null || ctx.tick - since.tick >= simTicks;
+  if (!since.at) return since.tick == null;
+  return Date.parse(ctx.now) - Date.parse(since.at) >= liveHours * 3_600_000;
+}
+
+/** Día lógico: "sim-N" en simulación (cada simTicksPerDay ticks) o la fecha de Madrid en modo real. */
+export function dayKey(d: Pick<OfficeData, "policy">, tick: number, mode: "simulation" | "live", now: string): string {
+  if (mode === "simulation") return `sim-${Math.floor(tick / Math.max(1, d.policy.simTicksPerDay))}`;
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(new Date(now));
+}
+
+/** Enfriamiento de alertas: true si la alerta `key` no se emitió en los últimos `ticks`. Si es true, la marca. */
+export function cooldown(ctx: TickCtx, key: string, ticks: number): boolean {
+  const last = ctx.d.counters.cooldowns[key];
+  if (last !== undefined && ctx.tick - last < ticks) return false;
+  ctx.d.counters.cooldowns[key] = ctx.tick;
+  return true;
 }

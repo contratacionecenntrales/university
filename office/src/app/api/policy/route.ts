@@ -16,6 +16,15 @@ const Patch = z.object({
   dailySendCap: z.number().int().min(0).max(100000).optional(),
   dailyBudgetUsd: z.number().min(0).max(100000).optional(),
   directorEveryTicks: z.number().int().min(1).max(1000).optional(),
+  maxActiveLeads: z.number().int().min(100).max(1_000_000).optional(),
+  simTicksPerDay: z.number().int().min(10).max(100000).optional(),
+  timing: z.object({
+    followupAfterHours: z.number().min(1).max(24 * 60).optional(),
+    callRetryAfterHours: z.number().min(1).max(24 * 60).optional(),
+    closeAfterMeetingHours: z.number().min(1).max(24 * 60).optional(),
+    leadFetchEveryMinutes: z.number().min(1).max(24 * 60).optional(),
+    directorSummaryEveryHours: z.number().min(1).max(24 * 30).optional(),
+  }).optional(),
   thresholds: z.object({
     bounceRatePct: z.number().min(0).max(100).optional(),
     spamRatePct: z.number().min(0).max(100).optional(),
@@ -31,7 +40,6 @@ export function GET() {
 export function PATCH(req: Request) {
   return handle(async () => {
     const patch = await body(req, Patch);
-    const e = await getEngine();
-    return e.setPolicy(patch as Parameters<typeof e.setPolicy>[0]);
+    return (await getEngine()).setPolicy(patch);
   });
 }
