@@ -21,6 +21,38 @@ marketing/auditorías y oficinas virtuales.
                PANEL (aprobaciones + KPIs + "Pregunta a Jarvis")  ·  n8n (cron, webhooks, IMAP)
 ```
 
+## Oficina virtual (`/oficina`)
+
+![Oficina virtual](docs/oficina-virtual.png)
+
+Mapa isométrico con los agentes repartidos por zonas: **Command**, **Lead Generation**,
+**Outreach**, **Calling** y **Cierre y Operaciones**. Todas están conectadas al **Shared Brain**
+central. Los estados no son animaciones de adorno: **salen de la actividad real** registrada en
+la base de datos y se refrescan cada 4 s.
+
+| Estado | Cuándo aparece |
+|---|---|
+| Trabajando | el agente ha hecho algo en los últimos 5 min |
+| Aprendiendo | el Director está haciendo la revisión, o hay un experimento A/B en marcha |
+| Esperando decisión | tiene elementos en la cola de aprobación |
+| En pausa | pausa manual, o automática del Director (rebotes/quejas) |
+| Sin conectar | puesto sin proveedor (WhatsApp, voz, agenda): visible como hoja de ruta |
+
+- **Inspector**: al hacer clic en un agente se abre su ficha con métricas de los últimos 60 min,
+  actividad en vivo, sus decisiones pendientes, las reglas que hereda del Shared Brain, un botón
+  de pausar/reanudar y un **chat directo**. Lo que le escribas se puede guardar como regla
+  permanente solo para ese agente.
+- **Shared Brain**: ICP, ofertas, reglas, scripts, objeciones y aprendizajes del Director. Se
+  inyecta en el prompt de cada agente según su ámbito (todos o uno concreto). Desde el panel se
+  pueden añadir entradas y activarlas o desactivarlas.
+- **Director**: autoprotección. Si los rebotes o las quejas pasan del umbral, pausa el outbound y
+  deja en la cola una decisión de "reanudar".
+- **Autonomía ganada** (`graduate_after` en `policies.yaml`): tras N aprobaciones humanas
+  seguidas sin rechazo, la acción pasa a ser automática. Un solo rechazo reinicia el contador.
+  Los límites de importe, KYC e intención (precio/queja/legal) nunca se "ganan".
+- **Locks**: los ciclos de n8n no se solapan (`409` si ya hay uno en marcha). Las respuestas que
+  llegan con la bandeja en pausa, o que fallan al analizarse, se reintentan en el siguiente ciclo.
+
 ## Principios de diseño
 
 | Principio | Dónde está |
@@ -51,12 +83,12 @@ marketing/auditorías y oficinas virtuales.
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest                                   # 19 tests, sin llamadas reales
+pytest                                   # 27 tests, sin llamadas reales
 
 # Demo sin coste (respuestas simuladas)
 LLM_ENABLED=false python -m agency.cli demo
 LLM_ENABLED=false ADMIN_PASSWORD=pw uvicorn agency.api.main:app --reload
-# -> http://localhost:8000  (usuario admin / pw)
+# -> http://localhost:8000/oficina  (usuario admin / pw)
 
 # Calculadora de tarifas
 python -m agency.cli quote WEB-LANDING OV-CORREO AUT-CHATBOT
@@ -124,5 +156,6 @@ tests/         flujo completo de cliente, políticas, tarifas, API, forma de la 
 
 - Memoria semántica con pgvector (`db/supabase_extras.sql`) + embeddings.
 - Avisos y aprobaciones por Telegram (botones aprobar/rechazar que llaman al panel).
+- Conectores de los puestos "sin conectar": WhatsApp Business API, proveedor de voz, Cal.com/Google Calendar.
 - Agendado automático de reuniones (Cal.com / Google Calendar) desde `meeting_request`.
 - Agente de entrega por línea de servicio (plantillas de flujos n8n, alta de agentes de voz).

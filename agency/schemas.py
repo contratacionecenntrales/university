@@ -61,3 +61,7 @@ class DailyReview(BaseModel):
 
 class ChatAnswer(BaseModel):
     answer: str
+
+
+class AgentReply(BaseModel):
+    answer: str

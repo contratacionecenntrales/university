@@ -24,7 +24,7 @@ def qualify(session: Session, lead: Lead) -> Qualification:
     pv = prompts.active(session, "qualify")
     q = call_llm(session, agent="captacion", action="qualify", system=pv.text,
                  prompt=f"Ficha del lead:\n{lead_card(lead)}", schema=Qualification,
-                 entity_type="lead", entity_id=lead.id, effort="low", max_tokens=2000)
+                 entity_type="lead", entity_id=lead.id, effort="low", max_tokens=2000, persona="cualificador")
     score = max(0, min(100, q.score))
     lead.score = score
     lead.score_reason = f"{q.reason}\nÁngulo: {q.angle}"

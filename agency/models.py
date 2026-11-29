@@ -196,3 +196,42 @@ class Memory(Base):
     content: Mapped[str] = mapped_column(Text)
     tags: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class BrainEntry(Base):
+    """Shared Brain: conocimiento compartido que heredan los agentes (reglas, ICP, ofertas, scripts...)."""
+
+    __tablename__ = "brain_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # rule | icp | offer | script | objection | learning | instruction
+    kind: Mapped[str] = mapped_column(String(30), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    content: Mapped[str] = mapped_column(Text)
+    scope: Mapped[list] = mapped_column(JSON, default=lambda: ["*"])  # slugs de agentes o "*"
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    author: Mapped[str] = mapped_column(String(60), default="humano")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class AgentControl(Base):
+    """Estado de control de cada agente virtual (pausa manual o automática del Director)."""
+
+    __tablename__ = "agent_controls"
+
+    slug: Mapped[str] = mapped_column(String(40), primary_key=True)
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    paused_reason: Mapped[str | None] = mapped_column(Text)
+    paused_by: Mapped[str | None] = mapped_column(String(60))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class Lock(Base):
+    """Lease simple para evitar ejecuciones concurrentes (p.ej. dos ticks de n8n solapados)."""
+
+    __tablename__ = "locks"
+
+    name: Mapped[str] = mapped_column(String(60), primary_key=True)
+    holder: Mapped[str] = mapped_column(String(80))
+    expires_at: Mapped[datetime] = mapped_column(DateTime)

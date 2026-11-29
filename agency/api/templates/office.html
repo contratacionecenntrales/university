@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oficina virtual</title>
+<style>
+  :root {
+    --bg:#0a0e17; --panel:#111827; --panel2:#0f172a; --text:#e5e7eb; --muted:#94a3b8; --line:#1f2a3c;
+    --accent:#60a5fa; --floor:#0f1726; --desk-top:#334155; --desk-l:#1e293b; --desk-r:#253247;
+    --working:#22c55e; --learning:#a78bfa; --waiting:#f59e0b; --paused:#f87171; --idle:#64748b; --offline:#475569;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg:#eef2f7; --panel:#ffffff; --panel2:#f8fafc; --text:#0f172a; --muted:#64748b; --line:#e2e8f0;
+      --accent:#2563eb; --floor:#e2e8f0; --desk-top:#cbd5e1; --desk-l:#94a3b8; --desk-r:#a8b5c7; --idle:#94a3b8; --offline:#cbd5e1;
+    }
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; letter-spacing:.02em; }
+  header nav { display:flex; gap:8px; }
+  .btn { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 10px; cursor:pointer; font:inherit; text-decoration:none; }
+  .btn:hover { border-color:var(--accent); }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .btn.ok { background:var(--working); border-color:var(--working); color:#04210f; }
+  .btn.bad { color:var(--paused); border-color:var(--paused); background:transparent; }
+  .kpis { display:flex; gap:8px; overflow-x:auto; padding:10px 16px; border-bottom:1px solid var(--line); scrollbar-width:thin; }
+  .kpi { flex:0 0 auto; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:8px 12px; min-width:120px; }
+  .kpi b { display:block; font-size:18px; } .kpi span { color:var(--muted); font-size:12px; }
+  .layout { display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:16px; padding:16px; }
+  @media (max-width:960px) { .layout { grid-template-columns:minmax(0,1fr); } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+  .map { position:relative; padding:8px; }
+  .map svg { width:100%; height:auto; display:block; }
+  .legend { display:flex; flex-wrap:wrap; gap:10px; padding:4px 10px 10px; color:var(--muted); font-size:12px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:middle; }
+  .side h2, .sheet h2 { font-size:14px; margin:0; }
+  .side .head { display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-bottom:1px solid var(--line); }
+  .decisions { max-height:70vh; overflow:auto; }
+  .decision { padding:12px 14px; border-bottom:1px solid var(--line); }
+  .decision .who { font-size:12px; color:var(--muted); }
+  .decision .act { font-weight:600; margin:2px 0 4px; }
+  .decision .kv { font-size:12px; color:var(--muted); word-break:break-word; }
+  .decision .row { display:flex; gap:8px; margin-top:8px; }
+  details summary { cursor:pointer; color:var(--accent); font-size:12px; }
+  .pre { white-space:pre-wrap; font-size:12px; color:var(--text); background:var(--panel2); border-radius:8px; padding:8px; margin-top:6px; }
+  .empty { color:var(--muted); padding:16px 14px; }
+  .roster { display:none; padding:0 16px 16px; }
+  @media (max-width:700px) { .roster { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; } }
+  .chip { display:inline-flex; align-items:center; gap:5px; font-size:11px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .agent-card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px; text-align:left; color:var(--text); font:inherit; cursor:pointer; }
+  .agent-card b { display:block; margin-bottom:4px; }
+
+  /* SVG */
+  .agent { cursor:pointer; }
+  .agent:focus { outline:none; } .agent:focus .ring, .agent:hover .ring { stroke-width:3; }
+  .agent.working .body-g { animation:bob 1.6s ease-in-out infinite; }
+  .agent.working .screen { animation:flick 2.2s steps(2) infinite; }
+  .agent.offline { opacity:.45; }
+  @keyframes bob { 50% { transform:translateY(-2px); } }
+  @keyframes flick { 50% { opacity:.55; } }
+  .link { stroke-dasharray:5 6; }
+  .link.live { animation:flow 1.2s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset:-22; } }
+  .brain-pulse { animation:pulse 2.4s ease-in-out infinite; transform-origin:center; transform-box:fill-box; }
+  @keyframes pulse { 50% { transform:scale(1.18); opacity:.35; } }
+  @media (prefers-reduced-motion: reduce) { * { animation:none !important; } }
+
+  /* Slide-over */
+  .scrim { position:fixed; inset:0; background:rgba(0,0,0,.45); opacity:0; pointer-events:none; transition:opacity .2s; }
+  .scrim.open { opacity:1; pointer-events:auto; }
+  .sheet { position:fixed; top:0; right:0; height:100%; width:min(460px,100vw); background:var(--panel); border-left:1px solid var(--line);
+           transform:translateX(100%); transition:transform .25s ease; display:flex; flex-direction:column; z-index:10; }
+  .sheet.open { transform:none; }
+  .sheet .top { padding:14px 16px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:flex-start; justify-content:space-between; }
+  .sheet .body { overflow:auto; padding:14px 16px; display:grid; gap:16px; flex:1; }
+  .sheet h3 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 8px; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .stat { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px; }
+  .stat b { display:block; font-size:16px; } .stat span { font-size:11px; color:var(--muted); }
+  .log { display:grid; gap:6px; max-height:240px; overflow:auto; font-size:12px; }
+  .log div { display:grid; grid-template-columns:52px 1fr; gap:8px; } .log time { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .rules { display:grid; gap:6px; font-size:12px; }
+  .rule { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px; }
+  .rule .k { color:var(--accent); font-weight:600; }
+  .chat-log { display:grid; gap:8px; font-size:13px; }
+  .msg { padding:8px 10px; border-radius:10px; background:var(--panel2); border:1px solid var(--line); white-space:pre-wrap; }
+  .msg.me { background:color-mix(in srgb, var(--accent) 18%, transparent); justify-self:end; }
+  .chat-form { display:grid; gap:6px; padding:12px 16px; border-top:1px solid var(--line); }
+  textarea, input, select { width:100%; background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px; font:inherit; }
+  textarea { resize:vertical; min-height:60px; }
+  label.inline { display:flex; gap:6px; align-items:center; color:var(--muted); font-size:12px; } label.inline input { width:auto; }
+  .muted { color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Oficina virtual · centro de operaciones</h1>
+  <nav>
+    <button class="btn" id="openBrain">Shared Brain <span class="chip" id="brainCount">…</span></button>
+    <a class="btn" href="/">Panel clásico</a>
+  </nav>
+</header>
+<div class="kpis" id="kpis"></div>
+
+<div class="layout">
+  <section class="card map">
+    <svg id="map" role="img" aria-label="Mapa isométrico de la oficina de agentes"></svg>
+    <div class="legend" id="legend"></div>
+  </section>
+  <aside class="card side">
+    <div class="head"><h2>Cola de decisiones</h2><span class="chip" id="decCount">0</span></div>
+    <div class="decisions" id="decisions"></div>
+  </aside>
+</div>
+<div class="roster" id="roster"></div>
+
+<div class="scrim" id="scrim"></div>
+
+<section class="sheet" id="inspector" aria-hidden="true" aria-label="Inspector de agente">
+  <div class="top">
+    <div><h2 id="insName">—</h2><div class="muted" id="insRole"></div><div id="insStatus" style="margin-top:6px"></div></div>
+    <div style="display:flex; gap:6px">
+      <button class="btn" id="insPause" hidden></button>
+      <button class="btn" data-close aria-label="Cerrar">✕</button>
+    </div>
+  </div>
+  <div class="body">
+    <div><h3>Últimos 60 minutos</h3><div class="stats" id="insStats"></div></div>
+    <div id="insDecWrap"><h3>Decisiones pendientes</h3><div id="insDec"></div></div>
+    <div><h3>Actividad en vivo</h3><div class="log" id="insLog"></div></div>
+    <div><h3>Reglas heredadas del Shared Brain</h3><div class="rules" id="insRules"></div></div>
+    <div><h3>Chat directo</h3><div class="chat-log" id="chatLog"></div></div>
+  </div>
+  <form class="chat-form" id="chatForm">
+    <textarea name="message" placeholder="Instrucción o pregunta para este agente…" required></textarea>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px">
+      <label class="inline"><input type="checkbox" name="save"> Guardar como regla permanente</label>
+      <button class="btn primary">Enviar</button>
+    </div>
+  </form>
+</section>
+
+<section class="sheet" id="brainSheet" aria-hidden="true" aria-label="Shared Brain">
+  <div class="top"><div><h2>Shared Brain</h2><div class="muted">Conocimiento que heredan todos los agentes</div></div>
+    <button class="btn" data-close aria-label="Cerrar">✕</button></div>
+  <div class="body"><div class="rules" id="brainList"></div></div>
+  <form class="chat-form" id="brainForm">
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px">
+      <select name="kind">
+        <option value="rule">Regla</option><option value="icp">Cliente ideal</option><option value="offer">Oferta</option>
+        <option value="script">Script</option><option value="objection">Objeción</option>
+      </select>
+      <select name="scope" id="brainScope"><option value="*">Todos los agentes</option></select>
+    </div>
+    <input name="title" placeholder="Título" required>
+    <textarea name="content" placeholder="Contenido" required></textarea>
+    <button class="btn primary">Añadir al cerebro</button>
+  </form>
+</section>
+
+<script>
+const TW = 60, TH = 30;
+const LAYOUT = {
+  command:  { x: 0,  y: 0,  w: 7, h: 6, label: 'top' },
+  leadgen:  { x: 9,  y: 0,  w: 7, h: 6, label: 'top' },
+  outreach: { x: 0,  y: 8,  w: 7, h: 6, label: 'top' },
+  calling:  { x: 9,  y: 8,  w: 7, h: 6, label: 'bottom' },
+  closing:  { x: 18, y: 4,  w: 7, h: 6, label: 'bottom' },
+};
+const BRAIN = { x: 8, y: 7 };
+const STATUS_COLOR = s => `var(--${s})`;
+const STATUS_ICON = { waiting: '!', paused: 'II', learning: '✦', offline: '×' };
+const ACTION_LABEL = {
+  send_first_email: 'Enviar primer email', send_followup: 'Enviar seguimiento', reply_to_lead: 'Responder a lead',
+  send_quote: 'Enviar presupuesto', review_blocked_quote: 'Presupuesto bloqueado', issue_invoice: 'Emitir factura',
+  activate_virtual_office: 'Activar oficina virtual (KYC)', start_experiment: 'Arrancar experimento A/B',
+  promote_prompt: 'Promover prompt ganador', resume_agent: 'Reanudar agente pausado',
+};
+const STATUS_TEXT = { working:'Trabajando', learning:'Aprendiendo', waiting:'Esperando decisión', paused:'En pausa', idle:'En espera', offline:'Sin conectar' };
+
+let STATE = null, current = null;
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const iso = (x, y) => [(x - y) * TW / 2, (x + y) * TH / 2];
+const pts = arr => arr.map(p => p.join(',')).join(' ');
+const eur = n => new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0 }).format(n) + ' €';
+const hhmm = s => new Date(s).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+
+async function api(url, opts = {}) {
+  const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+}
+
+// Puestos en filas horizontales (en pantalla) dentro de cada zona: 3 arriba, hasta 3 abajo.
+function slotsFor(zone, n) {
+  const z = LAYOUT[zone], cx = z.x + z.w / 2 - 0.6, cy = z.y + z.h / 2 - 0.4, out = [];
+  const rows = n <= 3 ? [n] : [3, n - 3];
+  rows.forEach((count, r) => {
+    const off = rows.length === 1 ? 0 : (r === 0 ? -1.35 : 1.35);
+    for (let i = 0; i < count; i++) {
+      const k = i - (count - 1) / 2;
+      out.push({ x: cx + off + k * 1.6, y: cy + off - k * 1.6 });
+    }
+  });
+  return out;
+}
+
+function box(x, y, w, d, hgt) {
+  const a = iso(x, y), b = iso(x + w, y), c = iso(x + w, y + d), e = iso(x, y + d);
+  const up = p => [p[0], p[1] - hgt];
+  return `<polygon points="${pts([up(a), up(b), up(c), up(e)])}" fill="var(--desk-top)"/>
+          <polygon points="${pts([up(e), up(c), c, e])}" fill="var(--desk-l)"/>
+          <polygon points="${pts([up(c), up(b), b, c])}" fill="var(--desk-r)"/>`;
+}
+
+function renderMap() {
+  const { zones, agents } = STATE;
+  const corners = Object.values(LAYOUT).flatMap(z => [iso(z.x, z.y), iso(z.x + z.w, z.y), iso(z.x + z.w, z.y + z.h), iso(z.x, z.y + z.h)]);
+  const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]);
+  const pad = 30, minX = Math.min(...xs) - pad, minY = Math.min(...ys) - pad - 40;
+  const W = Math.max(...xs) - minX + pad, H = Math.max(...ys) - minY + pad + 24;
+  let floors = '', links = '', items = [];
+  const zoneLive = {};
+  agents.forEach(a => { if (a.status === 'working' || a.status === 'learning') zoneLive[a.zone] = true; });
+  const [bx, by] = iso(BRAIN.x, BRAIN.y);
+
+  zones.forEach(z => {
+    const L = LAYOUT[z.slug];
+    const poly = [iso(L.x, L.y), iso(L.x + L.w, L.y), iso(L.x + L.w, L.y + L.h), iso(L.x, L.y + L.h)];
+    floors += `<polygon points="${pts(poly)}" fill="${z.color}" fill-opacity=".10" stroke="${z.color}" stroke-opacity=".55" stroke-width="1.5"/>`;
+    for (let i = 1; i < L.w; i++) { const p = iso(L.x + i, L.y), q = iso(L.x + i, L.y + L.h); floors += `<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke="${z.color}" stroke-opacity=".08"/>`; }
+    for (let j = 1; j < L.h; j++) { const p = iso(L.x, L.y + j), q = iso(L.x + L.w, L.y + j); floors += `<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke="${z.color}" stroke-opacity=".08"/>`; }
+    // Etiqueta fuera del suelo (encima del vértice superior o debajo del inferior) para no tapar puestos
+    const lab = L.label === 'bottom' ? iso(L.x + L.w, L.y + L.h) : iso(L.x, L.y);
+    const ly = L.label === 'bottom' ? lab[1] + 22 : lab[1] - 12;
+    floors += `<text x="${lab[0]}" y="${ly}" text-anchor="middle" fill="${z.color}" font-size="14" font-weight="800" letter-spacing=".08em">${esc(z.name.toUpperCase())}</text>`;
+    const [cx, cy] = iso(L.x + L.w / 2, L.y + L.h / 2);
+    links += `<line class="link ${zoneLive[z.slug] ? 'live' : ''}" x1="${cx}" y1="${cy}" x2="${bx}" y2="${by}" stroke="${z.color}" stroke-opacity="${zoneLive[z.slug] ? .9 : .3}" stroke-width="2"/>`;
+  });
+
+  const byZone = {};
+  agents.forEach(a => (byZone[a.zone] = byZone[a.zone] || []).push(a));
+  Object.entries(byZone).forEach(([zone, list]) => {
+    slotsFor(zone, list.length).forEach((s, i) => items.push({ a: list[i], ...s }));
+  });
+  items.sort((p, q) => (p.x + p.y) - (q.x + q.y));
+
+  const desks = items.map(({ a, x, y }) => {
+    const [ax, ay] = iso(x + 0.15, y - 0.35);
+    const col = STATUS_COLOR(a.status);
+    const icon = STATUS_ICON[a.status];
+    const [mx, my] = iso(x + 0.55, y + 0.2);
+    return `<g class="agent ${a.status}" data-slug="${a.slug}" tabindex="0" role="button" aria-label="${esc(a.name)}: ${esc(a.status_label)}">
+      <ellipse class="ring" cx="${ax}" cy="${ay + 4}" rx="17" ry="8.5" fill="none" stroke="${col}" stroke-width="2"/>
+      <g class="body-g">
+        <path d="M ${ax - 10} ${ay} q 10 -22 20 0 z" fill="${col}" fill-opacity=".85"/>
+        <circle cx="${ax}" cy="${ay - 20}" r="7" fill="#f1c9a5" stroke="rgba(0,0,0,.25)"/>
+      </g>
+      ${box(x, y, 1.2, 0.75, 9)}
+      <rect class="screen" x="${mx - 9}" y="${my - 25}" width="18" height="12" rx="2" fill="${a.status === 'working' ? 'var(--accent)' : 'var(--desk-l)'}" stroke="var(--desk-top)"/>
+      ${icon ? `<g><circle cx="${ax + 13}" cy="${ay - 31}" r="8" fill="${col}"/><text x="${ax + 13}" y="${ay - 27.5}" text-anchor="middle" font-size="10" font-weight="800" fill="#0b0f17">${icon}</text></g>` : ''}
+      ${a.pending ? `<text x="${ax + 13}" y="${ay - 42}" text-anchor="middle" font-size="10" fill="var(--waiting)">${a.pending}</text>` : ''}
+      <text x="${ax + 8}" y="${ay + 30}" text-anchor="middle" font-size="13" fill="var(--text)" font-weight="650">${esc(a.name)}</text>
+      <text x="${ax + 8}" y="${ay + 45}" text-anchor="middle" font-size="11.5" fill="${col}" font-weight="600">${esc(a.status_label)}</text>
+    </g>`;
+  }).join('');
+
+  const brain = `<g id="brainNode" class="agent" tabindex="0" role="button" aria-label="Abrir Shared Brain">
+      <circle class="brain-pulse" cx="${bx}" cy="${by - 16}" r="26" fill="var(--learning)" fill-opacity=".25"/>
+      <circle cx="${bx}" cy="${by - 16}" r="18" fill="var(--panel)" stroke="var(--learning)" stroke-width="2.5"/>
+      <text x="${bx}" y="${by - 11}" text-anchor="middle" font-size="15">🧠</text>
+      <text x="${bx}" y="${by + 18}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--learning)">SHARED BRAIN</text>
+    </g>`;
+
+  $('map').setAttribute('viewBox', `${minX} ${minY} ${W} ${H}`);
+  $('map').innerHTML = floors + links + brain + desks;
+}
+
+function renderSide() {
+  const { kpis, decisions, agents, brain_count } = STATE;
+  $('kpis').innerHTML = [
+    [kpis.pending_approvals, 'Decisiones pendientes'], [kpis.emails_sent_today, 'Emails hoy'],
+    [kpis.reply_rate_7d_pct + '%', 'Respuesta 7 d'], [kpis.bounce_rate_7d_pct + '%', 'Rebotes 7 d'],
+    [kpis.complaint_rate_7d_pct + '%', 'Quejas 7 d'], [eur(kpis.pipeline_open_eur), 'Pipeline abierto'],
+    [eur(kpis.won_first_year_eur), 'Ganado (1er año)'], ['$' + kpis.llm_spend_today_usd.toFixed(2), `IA hoy · quedan $${kpis.llm_budget_left_usd.toFixed(2)}`],
+  ].map(([v, l]) => `<div class="kpi"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
+  $('brainCount').textContent = brain_count;
+  $('decCount').textContent = decisions.length;
+  $('decisions').innerHTML = decisions.length ? decisions.map(decisionHTML).join('') : '<div class="empty">Nada que decidir. Los agentes trabajan solos.</div>';
+  $('legend').innerHTML = Object.entries(STATUS_TEXT).map(([k, v]) => `<span><i class="dot" style="background:${STATUS_COLOR(k)}"></i>${v}</span>`).join('');
+  $('roster').innerHTML = agents.map(a => `<button class="agent-card" data-slug="${a.slug}"><b>${esc(a.name)}</b>
+    <span class="chip"><i class="dot" style="background:${STATUS_COLOR(a.status)}"></i>${esc(a.status_label)}</span></button>`).join('');
+}
+
+function decisionHTML(d) {
+  const owner = STATE.agents.find(a => a.slug === d.owner);
+  const kv = Object.entries(d.payload || {}).map(([k, v]) => k === 'texto'
+    ? `<details><summary>Ver texto</summary><div class="pre">${esc(v)}</div></details>`
+    : `<div><b>${esc(k)}</b>: ${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</div>`).join('');
+  return `<div class="decision">
+    <div class="who">${esc(owner ? owner.name : 'Sistema')} · #${d.id}</div>
+    <div class="act">${esc(ACTION_LABEL[d.action] || d.action)}</div>
+    <div class="kv">${esc(d.reason)}</div><div class="kv" style="margin-top:4px">${kv}</div>
+    <div class="row"><button class="btn ok" data-decide="${d.id}" data-approve="1">Aprobar</button>
+    <button class="btn bad" data-decide="${d.id}" data-approve="0">Rechazar</button></div></div>`;
+}
+
+async function refresh() {
+  try { STATE = await api('/office/state'); renderMap(); renderSide(); if (current) loadInspector(current, false); }
+  catch (e) { console.error(e); }
+}
+
+// ---------- slide-overs
+function openSheet(id) { $(id).classList.add('open'); $(id).setAttribute('aria-hidden', 'false'); $('scrim').classList.add('open'); }
+function closeSheets() { document.querySelectorAll('.sheet').forEach(s => { s.classList.remove('open'); s.setAttribute('aria-hidden', 'true'); }); $('scrim').classList.remove('open'); current = null; }
+$('scrim').onclick = closeSheets;
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); });
+
+async function loadInspector(slug, resetChat = true) {
+  const a = await api('/office/agents/' + slug);
+  $('insName').textContent = a.name;
+  $('insRole').textContent = a.role;
+  $('insStatus').innerHTML = `<span class="chip"><i class="dot" style="background:${STATUS_COLOR(a.status)}"></i>${esc(a.status_label)}</span>`
+    + (a.paused_reason ? ` <span class="muted" style="font-size:12px">${esc(a.paused_reason)}</span>` : '');
+  const pb = $('insPause');
+  pb.hidden = !a.pausable;
+  pb.textContent = a.status === 'paused' ? 'Reanudar' : 'Pausar';
+  pb.className = 'btn ' + (a.status === 'paused' ? 'ok' : 'bad');
+  pb.onclick = async () => { await api(`/office/agents/${slug}/pause`, { method: 'POST', body: JSON.stringify({ paused: a.status !== 'paused' }) }); refresh(); };
+  const m = a.metrics;
+  $('insStats').innerHTML = [[m.runs, 'acciones'], [m.errors, 'errores'], ['$' + m.cost_usd.toFixed(3), 'coste IA'], [m.last_at ? hhmm(m.last_at) : '—', 'última']]
+    .map(([v, l]) => `<div class="stat"><b>${esc(v)}</b><span>${l}</span></div>`).join('');
+  $('insDecWrap').hidden = !a.decisions.length;
+  $('insDec').innerHTML = a.decisions.map(decisionHTML).join('');
+  $('insLog').innerHTML = a.log.length ? a.log.map(l => `<div><time>${hhmm(l.at)}</time><span>${esc(l.text)}</span></div>`).join('')
+    : `<span class="muted">${a.connected ? 'Sin actividad registrada todavía.' : 'Puesto sin conector: configura el proveedor para activarlo.'}</span>`;
+  $('insRules').innerHTML = a.rules.map(r => `<div class="rule"><span class="k">${esc(r.kind_label)}</span> · <b>${esc(r.title)}</b>
+    ${r.inherited ? '' : '<span class="chip">solo este agente</span>'}<div class="muted">${esc(r.content)}</div></div>`).join('');
+  if (resetChat) $('chatLog').innerHTML = '';
+}
+
+async function openAgent(slug) {
+  current = slug;
+  await loadInspector(slug, true);
+  openSheet('inspector');
+}
+
+$('chatForm').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, msg = f.message.value.trim();
+  if (!msg || !current) return;
+  $('chatLog').insertAdjacentHTML('beforeend', `<div class="msg me">${esc(msg)}</div>`);
+  f.message.value = '';
+  const pending = document.createElement('div'); pending.className = 'msg muted'; pending.textContent = 'Pensando…';
+  $('chatLog').appendChild(pending);
+  try {
+    const r = await api(`/office/agents/${current}/chat`, { method: 'POST', body: JSON.stringify({ message: msg, save_as_rule: f.save.checked }) });
+    pending.className = 'msg'; pending.textContent = r.answer;
+    if (f.save.checked) { f.save.checked = false; loadInspector(current, false); }
+  } catch (err) { pending.textContent = 'Error: ' + err.message; }
+};
+
+async function openBrain() {
+  const list = await api('/office/brain');
+  const agentName = s => (STATE.agents.find(a => a.slug === s) || {}).name || s;
+  $('brainList').innerHTML = list.map(e => `<div class="rule" style="${e.active ? '' : 'opacity:.5'}">
+    <span class="k">${esc(e.kind_label)}</span> · <b>${esc(e.title)}</b>
+    <span class="chip">${e.scope.includes('*') ? 'todos' : esc(e.scope.map(agentName).join(', '))}</span>
+    <span class="chip">${esc(e.author)}</span>
+    <div class="muted">${esc(e.content)}</div>
+    <button class="btn" style="margin-top:6px" data-toggle="${e.id}" data-active="${e.active ? 0 : 1}">${e.active ? 'Desactivar' : 'Activar'}</button></div>`).join('');
+  $('brainScope').innerHTML = '<option value="*">Todos los agentes</option>' + STATE.agents.map(a => `<option value="${a.slug}">${esc(a.name)}</option>`).join('');
+  openSheet('brainSheet');
+}
+$('openBrain').onclick = openBrain;
+$('brainForm').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target;
+  await api('/office/brain', { method: 'POST', body: JSON.stringify({ kind: f.kind.value, title: f.title.value, content: f.content.value, scope: [f.scope.value] }) });
+  f.reset(); openBrain(); refresh();
+};
+
+// ---------- delegación de eventos
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-slug],[data-decide],[data-toggle],#brainNode');
+  if (!t) return;
+  if (t.id === 'brainNode') return openBrain();
+  if (t.dataset.slug) return openAgent(t.dataset.slug);
+  if (t.dataset.decide) {
+    t.disabled = true;
+    try { await api('/office/decisions/' + t.dataset.decide, { method: 'POST', body: JSON.stringify({ approve: t.dataset.approve === '1' }) }); }
+    catch (err) { alert(err.message); }
+    return refresh();
+  }
+  if (t.dataset.toggle) {
+    await api(`/office/brain/${t.dataset.toggle}/active`, { method: 'POST', body: JSON.stringify({ active: t.dataset.active === '1' }) });
+    openBrain();
+  }
+});
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('agent')) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+});
+
+refresh();
+setInterval(refresh, 4000);
+</script>
+</body>
+</html>

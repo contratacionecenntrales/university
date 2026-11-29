@@ -28,6 +28,7 @@ class Decision(str, Enum):
 class PolicyResult:
     decision: Decision
     reasons: list[str] = field(default_factory=list)
+    phase_only: bool = False  # True si lo ÚNICO que impide la autonomía es la fase
 
     @property
     def allowed(self) -> bool:
@@ -60,7 +61,8 @@ def evaluate(action: str, context: dict[str, Any] | None = None, policies: dict[
 
     reasons: list[str] = []
     phase = pol.get("phase", 1)
-    if phase < rule.get("autonomous_from_phase", 99):
+    phase_blocked = phase < rule.get("autonomous_from_phase", 99)
+    if phase_blocked:
         reasons.append(f"Fase {phase}: '{action}' aún requiere aprobación humana")
 
     # 2) Umbrales específicos
@@ -77,8 +79,31 @@ def evaluate(action: str, context: dict[str, Any] | None = None, policies: dict[
         reasons.append("La factura no coincide con un presupuesto aceptado")
 
     if reasons:
-        return PolicyResult(Decision.REQUIRE_APPROVAL, reasons)
+        return PolicyResult(Decision.REQUIRE_APPROVAL, reasons, phase_only=phase_blocked and len(reasons) == 1)
     return PolicyResult(Decision.ALLOW, ["Dentro de política"])
+
+
+def check(session: Session, action: str, context: dict[str, Any] | None = None,
+          policies: dict[str, Any] | None = None) -> PolicyResult:
+    """Como `evaluate`, más AUTONOMÍA GANADA: si la acción solo está frenada por la fase y las
+    últimas N aprobaciones humanas de esa acción fueron todas aprobadas, se permite sola.
+    Umbrales de importe, KYC, intención, violaciones y bajas NO se pueden ganar: siguen mandando."""
+    pol = policies or load_policies()
+    result = evaluate(action, context, pol)
+    n = pol["actions"].get(action, {}).get("graduate_after", 0)
+    if result.decision != Decision.REQUIRE_APPROVAL or not result.phase_only or not n:
+        return result
+    last = (session.query(Approval.status).filter(Approval.action == action, Approval.status != "pending")
+            .order_by(Approval.id.desc()).limit(n).all())
+    if len(last) == n and all(s == "approved" for (s,) in last):
+        return PolicyResult(Decision.ALLOW, [f"Autonomía ganada: {n} aprobaciones seguidas sin rechazo"])
+    done = 0
+    for (s,) in last:
+        if s != "approved":
+            break
+        done += 1
+    result.reasons.append(f"Autonomía ganada: {done}/{n} aprobaciones consecutivas")
+    return result
 
 
 def request_approval(session: Session, action: str, entity_type: str, entity_id: int | None,

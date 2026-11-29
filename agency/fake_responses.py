@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .llm import FakeLLM
-from .schemas import (ChatAnswer, DailyReview, EmailDraft, ProposedItem, QuoteSummary, Qualification,
+from .schemas import (AgentReply, ChatAnswer, DailyReview, EmailDraft, ProposedItem, QuoteSummary, Qualification,
                       Recommendation, ReplyAnalysis)
 
 
@@ -46,5 +46,6 @@ def demo_fake_llm() -> FakeLLM:
             recommendations=[Recommendation(kind="experiment", title="Asunto con pregunta directa",
                                             detail="Probar un asunto más corto", prompt_key="first_email",
                                             candidate_prompt="(candidato) Igual que el activo pero asunto de máx. 5 palabras.")]),
+        "AgentReply": lambda s, p: AgentReply(answer="(modo demo) Entendido. Lo aplicaré en mis próximas tareas."),
         "ChatAnswer": lambda s, p: ChatAnswer(answer="(modo demo) Activa LLM_ENABLED=true para respuestas reales."),
     })

@@ -14,12 +14,12 @@ from datetime import timedelta
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .. import policy, prompts, state
+from .. import brain, office, policy, prompts, state
 from ..audit import log_run
-from ..guardrails import bounce_rate_pct, emails_sent_today, llm_budget_left, llm_spend_today
+from ..guardrails import bounce_rate_pct, complaint_rate_pct, emails_sent_today, llm_budget_left, llm_spend_today
 from ..llm import LLMBudgetExceeded, LLMRefusal
 from ..models import AgentRun, Approval, Invoice, Lead, Memory, Message, PromptVersion, Quote, utcnow
-from ..schemas import ChatAnswer, DailyReview
+from ..schemas import AgentReply, ChatAnswer, DailyReview
 from . import commercial, finance, operations, qualifier
 from .base import call_llm
 
@@ -30,8 +30,14 @@ log = logging.getLogger(__name__)
 
 def tick(session: Session, max_qualify: int = 20, max_outreach: int = 10) -> dict:
     """Un ciclo de trabajo: cualificar -> contactar -> seguimientos. Respeta cuotas y presupuesto."""
-    report = {"qualified": 0, "outreach": 0, "followups": 0, "errors": 0, "stopped": None}
+    report = {"qualified": 0, "outreach": 0, "followups": 0, "replies": 0, "errors": 0, "stopped": None,
+              "skipped_paused": []}
     lim = policy.limits()
+    if office.is_paused(session, "director"):
+        report["stopped"] = "Director en pausa"
+        log_run(session, "jarvis", "tick", decision="paused", detail=report)
+        return report
+    guard(session)
 
     def budget_ok() -> bool:
         if llm_budget_left(session) <= 0:
@@ -39,7 +45,11 @@ def tick(session: Session, max_qualify: int = 20, max_outreach: int = 10) -> dic
             return False
         return True
 
-    for lead in session.query(Lead).filter_by(state=state.NUEVO).order_by(Lead.id).limit(max_qualify).all():
+    qualify_batch = [] if office.is_paused(session, "cualificador") else (
+        session.query(Lead).filter_by(state=state.NUEVO).order_by(Lead.id).limit(max_qualify).all())
+    if office.is_paused(session, "cualificador"):
+        report["skipped_paused"].append("cualificador")
+    for lead in qualify_batch:
         if not budget_ok():
             break
         try:
@@ -50,10 +60,32 @@ def tick(session: Session, max_qualify: int = 20, max_outreach: int = 10) -> dic
             log_run(session, "jarvis", "qualify_failed", entity_type="lead", entity_id=lead.id, decision="error",
                     detail={"error": str(e)})
 
+    # Respuestas pendientes (bandeja reanudada o fallos previos -> reintento automático)
+    if office.is_paused(session, "respuestas"):
+        report["skipped_paused"].append("respuestas")
+    else:
+        for msg in commercial.pending_inbound(session)[:max_outreach]:
+            lead = session.get(Lead, msg.lead_id)
+            if lead is None or not budget_ok():
+                continue
+            try:
+                commercial.analyze_inbound(session, lead, msg)
+                report["replies"] += 1
+            except (LLMRefusal, LLMBudgetExceeded, RuntimeError) as e:
+                report["errors"] += 1
+                log_run(session, "jarvis", "reply_failed", entity_type="lead", entity_id=lead.id, decision="error",
+                        detail={"error": str(e)})
+
+    email_paused = office.is_paused(session, "email")
+    if email_paused:
+        report["skipped_paused"].append("email")
+        max_outreach_email = 0
+    else:
+        max_outreach_email = max_outreach
     remaining_quota = max(0, lim["emails_per_mailbox_per_day"] - emails_sent_today(session))
     pending = {m.lead_id for m in session.query(Message).filter(Message.status == "pending_approval")}
     for lead in (session.query(Lead).filter_by(state=state.CUALIFICADO)
-                 .order_by(Lead.score.desc()).limit(min(max_outreach, remaining_quota)).all()):
+                 .order_by(Lead.score.desc()).limit(min(max_outreach_email, remaining_quota)).all()):
         if lead.id in pending or not budget_ok():
             continue
         try:
@@ -67,7 +99,7 @@ def tick(session: Session, max_qualify: int = 20, max_outreach: int = 10) -> dic
     cutoff = utcnow() - timedelta(days=lim["lead_contact_cooldown_days"])
     for lead in (session.query(Lead).filter(Lead.state == state.CONTACTADO, Lead.last_contacted_at < cutoff,
                                             Lead.followups_sent < lim["max_followups_per_lead"])
-                 .limit(max_outreach).all()):
+                 .limit(max_outreach_email).all()):
         if lead.id in pending or not budget_ok():
             continue
         try:
@@ -81,6 +113,28 @@ def tick(session: Session, max_qualify: int = 20, max_outreach: int = 10) -> dic
     finance.flag_overdue(session)
     log_run(session, "jarvis", "tick", decision="ok", detail=report)
     return report
+
+
+def guard(session: Session) -> list[str]:
+    """Autoprotección del Director: pausa el outbound si se disparan rebotes o quejas y lo eleva
+    a la cola de decisiones (reanudar = humano)."""
+    lim = policy.limits()
+    alerts = []
+    bounce, complaints = bounce_rate_pct(session), complaint_rate_pct(session)
+    if bounce > lim["bounce_rate_pause_pct"]:
+        alerts.append(f"rebotes {bounce:.1f}% > {lim['bounce_rate_pause_pct']}%")
+    if complaints > lim.get("complaint_rate_pause_pct", 0.3):
+        alerts.append(f"quejas de spam {complaints:.2f}% > {lim.get('complaint_rate_pause_pct', 0.3)}%")
+    if alerts and not office.is_paused(session, "email"):
+        reason = "Director: " + "; ".join(alerts)
+        office.set_paused(session, "email", True, by="director", reason=reason)
+        log_run(session, "jarvis", "auto_pause", entity_type="agent", decision="alert",
+                detail={"slug": "email", "reason": reason})
+        policy.request_approval(session, "resume_agent", "agent", None,
+                                policy.PolicyResult(policy.Decision.REQUIRE_APPROVAL, [reason]),
+                                payload={"slug": "email", "agente": "Email",
+                                         "sugerencia": "Revisa lista y dominio antes de reanudar"})
+    return alerts
 
 
 # ---------------------------------------------------------------- métricas
@@ -120,6 +174,7 @@ def metrics(session: Session) -> dict:
         "replies_7d": replies_7d,
         "reply_rate_7d_pct": round(replies_7d / sent_7d * 100, 1) if sent_7d else 0.0,
         "bounce_rate_7d_pct": round(bounce_rate_pct(session), 2),
+        "complaint_rate_7d_pct": round(complaint_rate_pct(session), 2),
         "prompt_performance": per_prompt,
         "quotes_by_status": quotes,
         "pipeline_open_eur": round(float(open_value), 2),
@@ -147,21 +202,22 @@ Responde en español."""
 
 
 def daily_review(session: Session) -> DailyReview:
+    if office.is_paused(session, "director"):
+        raise RuntimeError("Director en pausa")
     m = metrics(session)
     lim = policy.limits()
     active_prompts = {k: prompts.active(session, k).text for k in ("first_email", "followup")}
-    recent_learnings = [x.content for x in session.query(Memory).filter_by(kind="learning")
-                        .order_by(Memory.id.desc()).limit(10)]
+    recent_learnings = [e.content for e in brain.entries_for(session, "director") if e.kind == "learning"][-10:]
     prompt = (f"Métricas actuales:\n{m}\n\nAprendizajes previos:\n{recent_learnings or 'ninguno'}\n\n"
               f"Prompt activo first_email:\n{active_prompts['first_email']}\n\n"
               f"Prompt activo followup:\n{active_prompts['followup']}")
     review = call_llm(session, agent="jarvis", action="daily_review",
                       system=JARVIS_SYSTEM.format(batch=lim["experiment_batch_size"]), prompt=prompt,
-                      schema=DailyReview, effort="high", max_tokens=12000)
+                      schema=DailyReview, effort="high", max_tokens=12000, persona="director")
 
     session.add(Memory(kind="report", content=f"{review.headline}\n{review.summary}", tags=["daily_review"]))
     for learning in review.learnings:
-        session.add(Memory(kind="learning", content=learning, tags=["daily_review"]))
+        brain.add(session, kind="learning", title=learning[:80], content=learning, author="director")
 
     _propose_promotions(session, m)
     for rec in review.recommendations:
@@ -219,5 +275,32 @@ def chat(session: Session, question: str) -> str:
     ans = call_llm(session, agent="jarvis", action="chat",
                    system="Eres JARVIS, el orquestador de la agencia. Respondes al dueño con datos concretos del "
                           "contexto, en español, breve y accionable. Si un dato no está en el contexto, dilo.",
-                   prompt=f"{context}\n\nPregunta: {question}", schema=ChatAnswer, effort="medium", max_tokens=4000)
+                   prompt=f"{context}\n\nPregunta: {question}", schema=ChatAnswer, effort="medium", max_tokens=4000,
+                   persona="director")
     return ans.answer
+
+
+def agent_chat(session: Session, slug: str, message: str, user: str, save_as_rule: bool = False) -> str:
+    """Chat directo con un empleado virtual. Opcionalmente guarda el mensaje como instrucción
+    permanente para ese agente en el Shared Brain."""
+    a = office.BY_SLUG.get(slug)
+    if a is None:
+        raise ValueError("Agente desconocido")
+    if save_as_rule:
+        brain.add(session, kind="instruction", title=f"Instrucción de {user}", content=message, scope=[slug],
+                  author=user)
+    state_row = next(x for x in office.office_state(session) if x["slug"] == slug)
+    log = office.agent_log(session, slug, limit=15)
+    context = (f"Tu rol: {a.name} — {a.role}\nZona: {a.zone}\nEstado: {state_row['status_label']}\n"
+               f"Métricas (60 min): {state_row['metrics']}\nActividad reciente:\n"
+               + "\n".join(f"- {x['at']} {x['text']}" for x in log))
+    if not a.connected:
+        context += "\nIMPORTANTE: este puesto aún no tiene conector configurado; explica qué hace falta."
+    reply = call_llm(session, agent="jarvis", action="agent_chat",
+                     system=("Eres un empleado virtual de la agencia y respondes a tu responsable humano en español, "
+                             "breve y concreto, basándote solo en tu contexto. No puedes saltarte políticas ni límites; "
+                             "si te piden algo fuera de política, explica cómo se solicita (cola de decisiones)."
+                             + (" Confirma que guardas la instrucción y cómo la aplicarás." if save_as_rule else "")),
+                     prompt=f"{context}\n\nMensaje de {user}: {message}", schema=AgentReply,
+                     effort="low", max_tokens=2000, persona=slug)
+    return reply.answer

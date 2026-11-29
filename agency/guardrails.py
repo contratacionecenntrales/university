@@ -91,6 +91,17 @@ def bounce_rate_pct(session: Session, days: int = 7) -> float:
     return bounces / sent * 100
 
 
+def complaint_rate_pct(session: Session, days: int = 7) -> float:
+    since = utcnow() - timedelta(days=days)
+    sent = session.query(func.count(Message.id)).filter(
+        Message.direction == "out", Message.status == "sent", Message.sent_at >= since).scalar()
+    if sent < 20:
+        return 0.0
+    complaints = session.query(func.count(Suppression.id)).filter(
+        Suppression.reason == "complaint", Suppression.created_at >= since).scalar()
+    return complaints / sent * 100
+
+
 def llm_spend_today(session: Session) -> float:
     start = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     return float(session.query(func.coalesce(func.sum(AgentRun.cost_usd), 0.0))

@@ -57,7 +57,7 @@ def _route_outbound(session: Session, msg: Message, lead: Lead, context: dict | 
                 detail={"problems": problems})
         return msg
     action = ACTION_BY_KIND[msg.kind]
-    result = policy.evaluate(action, context or {})
+    result = policy.check(session, action, context or {})
     if result.decision == policy.Decision.ALLOW:
         return deliver_message(session, msg, lead)
     if result.decision == policy.Decision.REQUIRE_APPROVAL:
@@ -87,7 +87,8 @@ def draft_outreach(session: Session, lead: Lead, kind: str = "first_email") -> M
         if prev:
             context += f"\n\nCorreo anterior:\nAsunto: {prev.subject}\n{prev.body}"
     draft = call_llm(session, agent=AGENT, action=f"draft_{kind}", system=pv.text, prompt=context,
-                     schema=EmailDraft, entity_type="lead", entity_id=lead.id, effort="medium", max_tokens=3000)
+                     schema=EmailDraft, entity_type="lead", entity_id=lead.id, effort="medium", max_tokens=3000,
+                     persona="email")
     assert lead.email
     msg = Message(lead_id=lead.id, direction="out", kind=kind, subject=draft.subject.strip(),
                   body=draft.body.strip() + footer(lead.email), prompt_version_id=pv.id)
@@ -110,14 +111,31 @@ def handle_inbound(session: Session, from_email: str, subject: str, body: str) -
         log_run(session, AGENT, "inbound_unknown", decision="ignored", detail={"from": email})
         return {"status": "unknown_sender"}
 
-    session.add(Message(lead_id=lead.id, direction="in", kind="inbound", subject=subject, body=body, status="received"))
+    inbound = Message(lead_id=lead.id, direction="in", kind="inbound", subject=subject, body=body, status="received")
+    session.add(inbound)
     session.flush()
 
-    # Atajo determinista: la baja no depende del LLM
+    # Atajo determinista: la baja no depende del LLM ni de que el agente esté en pausa
     lowered = f"{subject} {body}".lower()
     if any(w in lowered for w in ("darme de baja", "dar de baja", "no me escriba", "unsubscribe", "baja de la lista")):
+        inbound.status = "processed"
         return _unsubscribe(session, lead, "palabra clave de baja")
 
+    from .. import office
+
+    if office.is_paused(session, "respuestas"):
+        return {"status": "queued", "detail": "Bandeja en pausa: se procesará al reanudar"}
+    return analyze_inbound(session, lead, inbound)
+
+
+def pending_inbound(session: Session) -> list[Message]:
+    """Respuestas recibidas aún sin analizar (agente en pausa o fallo previo -> reintento)."""
+    return session.query(Message).filter_by(direction="in", status="received").order_by(Message.id).all()
+
+
+def analyze_inbound(session: Session, lead: Lead, inbound: Message) -> dict:
+    email = (lead.email or "").lower()
+    subject = inbound.subject or ""
     pv = prompts.active(session, "reply")
     system = pv.text.replace("{catalog}", _catalog_text())
     history = "\n\n".join(
@@ -126,11 +144,10 @@ def handle_inbound(session: Session, from_email: str, subject: str, body: str) -
     )
     analysis = call_llm(session, agent=AGENT, action="analyze_reply", system=system,
                         prompt=f"Ficha:\n{lead_card(lead)}\n\nConversación:\n{history}", schema=ReplyAnalysis,
-                        entity_type="lead", entity_id=lead.id, effort="medium", max_tokens=4000)
-
-    inbound = session.query(Message).filter_by(lead_id=lead.id, direction="in").order_by(Message.id.desc()).first()
-    if inbound:
-        inbound.intent = analysis.intent
+                        entity_type="lead", entity_id=lead.id, effort="medium", max_tokens=4000,
+                        persona="respuestas")
+    inbound.intent = analysis.intent
+    inbound.status = "processed"
 
     if analysis.intent == "unsubscribe":
         return _unsubscribe(session, lead, "intención detectada")
@@ -199,14 +216,15 @@ def build_quote(session: Session, lead: Lead, items: list[QuoteLineRequest], ext
                               "en usted, sin mencionar importes (van en la tabla).",
                        prompt=f"Cliente: {lead.company} ({lead.sector or 'sector n/d'})\nNecesidades: {needs or 'n/d'}\n"
                               f"Servicios incluidos:\n{lines_txt}",
-                       schema=QuoteSummary, entity_type="quote", entity_id=quote.id, effort="low", max_tokens=1500)
+                       schema=QuoteSummary, entity_type="quote", entity_id=quote.id, effort="low", max_tokens=1500,
+                       persona="presupuestos")
     quote.summary = summary.summary
     quote.pdf_path = render_quote_pdf(quote, lead, calc.vat_pct)
 
     if state.PROPUESTA in state.TRANSITIONS.get(lead.state, set()):
         state.transition(session, lead, state.PROPUESTA, actor=AGENT, note=f"presupuesto {quote.id}")
 
-    result = policy.evaluate("send_quote", {
+    result = policy.check(session, "send_quote", {
         "first_year_value": calc.first_year_value, "extra_discount_pct": extra_discount_pct,
         "requires_kyc": calc.requires_kyc,
     })

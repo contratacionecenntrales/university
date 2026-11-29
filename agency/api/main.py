@@ -13,12 +13,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from .. import state
+from .. import brain, office, state
 from ..agents import commercial, finance, jarvis, operations, prospector
 from ..approvals import ApprovalError, decide
 from ..db import init_engine, session_scope
@@ -68,22 +68,31 @@ class IngestIn(BaseModel):
 @app.post("/api/leads/ingest", dependencies=[Depends(require_api_key)])
 def ingest(payload: IngestIn):
     with session_scope() as s:
+        if office.is_paused(s, "scraper"):
+            raise HTTPException(423, "Investigador en pausa: reintenta más tarde")
         return prospector.ingest(s, payload.leads, payload.source, payload.campaign)
 
 
 @app.post("/api/jarvis/tick", dependencies=[Depends(require_api_key)])
 def tick():
-    with session_scope() as s:
-        return jarvis.tick(s)
+    try:
+        with office.lease("tick"):
+            with session_scope() as s:
+                return jarvis.tick(s)
+    except office.LockBusy as e:
+        return JSONResponse({"skipped": str(e)}, status_code=409)
 
 
 @app.post("/api/jarvis/daily-review", dependencies=[Depends(require_api_key)])
 def daily_review():
-    with session_scope() as s:
-        try:
-            return jarvis.daily_review(s).model_dump()
-        except (LLMBudgetExceeded, LLMRefusal) as e:
-            raise HTTPException(429, str(e))
+    try:
+        with office.lease("daily_review", seconds=1800):
+            with session_scope() as s:
+                return jarvis.daily_review(s).model_dump()
+    except office.LockBusy as e:
+        return JSONResponse({"skipped": str(e)}, status_code=409)
+    except (LLMBudgetExceeded, LLMRefusal, RuntimeError) as e:
+        raise HTTPException(429, str(e))
 
 
 class InboundIn(BaseModel):
@@ -200,3 +209,146 @@ def jarvis_chat(payload: ChatIn, user: str = Depends(require_admin)):
             return {"answer": jarvis.chat(s, payload.question)}
         except (LLMBudgetExceeded, LLMRefusal) as e:
             return {"answer": f"No puedo responder ahora: {e}"}
+
+
+# ---------------------------------------------------------------- oficina virtual
+
+@app.get("/oficina", response_class=HTMLResponse)
+def office_page(request: Request, user: str = Depends(require_admin)):
+    return templates.TemplateResponse(request, "office.html", {"user": user})
+
+
+def _decisions(s) -> list[dict]:
+    return [{"id": a.id, "action": a.action, "owner": office.approval_owner(a.action), "reason": a.reason,
+             "payload": a.payload, "entity_type": a.entity_type, "entity_id": a.entity_id,
+             "created_at": a.created_at.isoformat() + "Z"}
+            for a in s.query(Approval).filter_by(status="pending").order_by(Approval.id.desc()).limit(50)]
+
+
+@app.get("/office/state")
+def office_state(user: str = Depends(require_admin)):
+    with session_scope() as s:
+        m = jarvis.metrics(s)
+        return {
+            "zones": [z.__dict__ for z in office.ZONES],
+            "agents": office.office_state(s),
+            "decisions": _decisions(s),
+            "kpis": {k: m[k] for k in ("emails_sent_today", "reply_rate_7d_pct", "bounce_rate_7d_pct",
+                                       "complaint_rate_7d_pct", "pipeline_open_eur", "won_first_year_eur",
+                                       "llm_spend_today_usd", "llm_budget_left_usd", "pending_approvals")},
+            "leads_by_state": m["leads_by_state"],
+            "brain_count": len(brain.entries_for(s, "*")),
+        }
+
+
+@app.get("/office/agents/{slug}")
+def office_agent(slug: str, user: str = Depends(require_admin)):
+    if slug not in office.BY_SLUG:
+        raise HTTPException(404)
+    with session_scope() as s:
+        row = next(x for x in office.office_state(s) if x["slug"] == slug)
+        return {
+            **row,
+            "log": office.agent_log(s, slug),
+            "rules": [{"id": e.id, "kind": e.kind, "kind_label": brain.KIND_LABEL.get(e.kind, e.kind),
+                       "title": e.title, "content": e.content, "inherited": "*" in e.scope}
+                      for e in brain.entries_for(s, slug)],
+            "decisions": [d for d in _decisions(s) if d["owner"] == slug],
+        }
+
+
+class PauseIn(BaseModel):
+    paused: bool
+    reason: str | None = None
+
+
+@app.post("/office/agents/{slug}/pause")
+def office_pause(slug: str, payload: PauseIn, user: str = Depends(require_admin)):
+    with session_scope() as s:
+        try:
+            office.set_paused(s, slug, payload.paused, by=user, reason=payload.reason or "Pausa manual")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if not payload.paused:  # resolver avisos de "reanudar" pendientes de este agente
+            for ap in s.query(Approval).filter_by(action="resume_agent", status="pending").all():
+                if (ap.payload or {}).get("slug") == slug:
+                    decide(s, ap, True, user)
+    return {"ok": True}
+
+
+class AgentChatIn(BaseModel):
+    message: str
+    save_as_rule: bool = False
+
+
+@app.post("/office/agents/{slug}/chat")
+def office_agent_chat(slug: str, payload: AgentChatIn, user: str = Depends(require_admin)):
+    with session_scope() as s:
+        try:
+            return {"answer": jarvis.agent_chat(s, slug, payload.message, user, payload.save_as_rule)}
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        except (LLMBudgetExceeded, LLMRefusal) as e:
+            return {"answer": f"No puedo responder ahora: {e}"}
+
+
+class DecisionIn(BaseModel):
+    approve: bool
+
+
+@app.post("/office/decisions/{approval_id}")
+def office_decision(approval_id: int, payload: DecisionIn, user: str = Depends(require_admin)):
+    with session_scope() as s:
+        ap = s.get(Approval, approval_id)
+        if not ap:
+            raise HTTPException(404)
+        try:
+            decide(s, ap, payload.approve, user)
+        except ApprovalError as e:
+            raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@app.get("/office/brain")
+def brain_list(user: str = Depends(require_admin)):
+    with session_scope() as s:
+        brain.ensure_seed(s)
+        from ..models import BrainEntry
+
+        return [{"id": e.id, "kind": e.kind, "kind_label": brain.KIND_LABEL.get(e.kind, e.kind), "title": e.title,
+                 "content": e.content, "scope": e.scope, "active": e.active, "author": e.author}
+                for e in s.query(BrainEntry).order_by(BrainEntry.kind, BrainEntry.id).all()]
+
+
+class BrainIn(BaseModel):
+    kind: str
+    title: str
+    content: str
+    scope: list[str] | None = None
+
+
+@app.post("/office/brain")
+def brain_add(payload: BrainIn, user: str = Depends(require_admin)):
+    with session_scope() as s:
+        try:
+            e = brain.add(s, kind=payload.kind, title=payload.title, content=payload.content,
+                          scope=payload.scope, author=user)
+        except ValueError as err:
+            raise HTTPException(400, str(err))
+        return {"id": e.id}
+
+
+class BrainToggleIn(BaseModel):
+    active: bool
+
+
+@app.post("/office/brain/{entry_id}/active")
+def brain_toggle(entry_id: int, payload: BrainToggleIn, user: str = Depends(require_admin)):
+    with session_scope() as s:
+        from ..models import BrainEntry
+
+        e = s.get(BrainEntry, entry_id)
+        if not e:
+            raise HTTPException(404)
+        e.active = payload.active
+    return {"ok": True}

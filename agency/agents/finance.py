@@ -24,7 +24,7 @@ def create_invoice_for_quote(session: Session, quote: Quote) -> Invoice:
     session.add(inv)
     session.flush()
     matches = quote.status == "accepted" and abs(base - (quote.one_off_total + quote.monthly_total)) < 0.01
-    res = policy.evaluate("issue_invoice", {"matches_accepted_quote": matches})
+    res = policy.check(session, "issue_invoice", {"matches_accepted_quote": matches})
     if res.allowed:
         inv.status = "issued"
     else:

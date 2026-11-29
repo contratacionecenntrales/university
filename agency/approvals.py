@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from . import prompts
+from . import office, prompts
 from .agents import commercial
 from .agents.jarvis import _experiment_pct
 from .audit import log_run
@@ -53,6 +53,10 @@ def _execute(session: Session, ap: Approval) -> None:
         pv = session.get(PromptVersion, ap.entity_id)
         if pv:
             pv.traffic_pct = _experiment_pct(session)
+    elif ap.action == "resume_agent":
+        slug = (ap.payload or {}).get("slug")
+        if slug and office.is_paused(session, slug):
+            office.set_paused(session, slug, False, by=ap.decided_by or "humano")
     elif ap.action == "promote_prompt":
         pv = session.get(PromptVersion, ap.entity_id)
         if pv:
