@@ -110,7 +110,8 @@ const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCa
 
 /** Lo que se dice en voz alta: las primeras frases (los detalles quedan en pantalla). */
 function spoken(text: string, max = 320): string {
-  const sentences = text.match(/[^.!?]+[.!?]?/g) ?? [text];
+  // Se separa por fin de frase (signo seguido de espacio), no por los puntos decimales ("0.92%")
+  const sentences = text.split(/(?<=[.!?])\s+/).map((x) => x + " ");
   let out = "";
   for (const s of sentences) { if ((out + s).length > max) break; out += s; }
   return (out || text.slice(0, max)).trim();

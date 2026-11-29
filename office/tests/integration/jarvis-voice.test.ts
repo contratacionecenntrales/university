@@ -79,6 +79,7 @@ describe("Modo Jarvis por voz", () => {
     await say("Jarvis, ¿qué decisiones hay?");
     await expect.poll(spokenCount, { timeout: 10_000 }).toBeGreaterThan(n);
     expect((await spoken()).at(-1)).toMatch(/decisi/);
+    expect((await spoken()).at(-1)).not.toMatch(/\d\.$/); // no corta frases en los decimales
     await expect.poll(() => page.locator("[data-jarvis-reply]").textContent()).toMatch(/decisi/);
   });
 
