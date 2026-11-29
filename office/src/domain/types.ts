@@ -276,6 +276,39 @@ export interface Counters {
   costTotalUsd: number;
 }
 
+// ------------------------------------------------------------------ Jarvis
+
+export interface JarvisAction {
+  tool: string;
+  summary: string;
+}
+
+export interface JarvisProposal {
+  id: string;
+  title: string;
+  detail: string;
+  risk: Risk;
+  tool: string;
+  input: Record<string, unknown>;
+  status: "pending" | "approved" | "rejected" | "failed";
+  createdAt: string;
+  result?: string;
+}
+
+export interface JarvisMessage {
+  id: string;
+  role: "user" | "jarvis";
+  text: string;
+  at: string;
+  actions?: JarvisAction[];
+  proposalIds?: string[];
+}
+
+export interface JarvisState {
+  messages: JarvisMessage[];
+  proposals: JarvisProposal[];
+}
+
 /** Estado completo persistido. */
 export interface OfficeData {
   version: 1;
@@ -290,6 +323,8 @@ export interface OfficeData {
   counters: Counters;
   /** Emails/dominios dados de baja o con queja: no se vuelve a contactar. */
   suppression: string[];
+  /** Conversación con Jarvis y acciones propuestas pendientes de confirmar. */
+  jarvis: JarvisState;
 }
 
 export interface GlobalMetrics {
@@ -320,6 +355,7 @@ export interface OfficeSnapshot {
   vault: { total: number; qualified: number; inPipeline: number; suppressed: number; archived: number };
   recentEvents: AgentEvent[];
   connectors: ConnectorStatus[];
+  jarvis: { mode: "mock" | "live"; messages: JarvisMessage[]; proposals: JarvisProposal[] };
 }
 
 export interface ConnectorStatus {

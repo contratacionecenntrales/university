@@ -82,6 +82,9 @@ export class Engine {
     return () => this.listeners.delete(fn);
   }
 
+  /** Notifica a las interfaces conectadas (p. ej. tras una respuesta de Jarvis). */
+  broadcastNow(): Promise<void> { return this.broadcast(); }
+
   private async broadcast() {
     if (!this.listeners.size) return;
     const s = await this.snapshot();

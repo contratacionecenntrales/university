@@ -52,10 +52,10 @@ interface AgentSpec {
 const SPECS: AgentSpec[] = [
   // ------------------------------- COMMAND -------------------------------
   {
-    id: "director", name: "Director", kind: "director", zone: "command", color: "#a78bfa", capacity: 1,
-    role: "Orquesta el equipo, audita métricas, detecta anomalías y eleva decisiones",
+    id: "director", name: "Jarvis", kind: "director", zone: "command", color: "#a78bfa", capacity: 1,
+    role: "Cerebro orquestador: dirige al equipo, audita métricas, detecta anomalías y habla contigo",
     kpiLabel: "anomalías detectadas",
-    systemPrompt: "Eres el Director de una oficina de agentes comerciales. Supervisas métricas (respuesta, rebote, spam, reuniones, coste), detectas anomalías, propones ajustes medibles y escalas a humano solo lo crítico.",
+    systemPrompt: "Eres Jarvis, el cerebro orquestador de una oficina de agentes comerciales. Supervisas métricas (respuesta, rebote, spam, reuniones, coste), detectas anomalías, propones ajustes medibles y escalas a humano solo lo crítico.",
     baseRules: ["Nunca subir volúmenes si el rebote supera el umbral", "Todo cambio estratégico queda registrado como aprendizaje", "Lo crítico siempre requiere humano"],
   },
   {

@@ -26,6 +26,7 @@ export function createInitialData(now = new Date().toISOString()): OfficeData {
       healthResetTick: 0, cooldowns: {}, lastLeadFetchAt: null, lastSummaryAt: null, archived: {},
     },
     suppression: [],
+    jarvis: { messages: [], proposals: [] },
   };
 }
 
@@ -49,6 +50,7 @@ export function migrate(raw: Partial<OfficeData>, now = new Date().toISOString()
   d.experiments = raw.experiments ?? [];
   d.suppression = raw.suppression ?? [];
   d.brain = raw.brain ?? base.brain;
+  d.jarvis = { messages: raw.jarvis?.messages ?? [], proposals: raw.jarvis?.proposals ?? [] };
   // Agentes: se conservan los guardados (métricas, pausas) y se añaden los nuevos del catálogo.
   // Posición, zona y textos vienen siempre del catálogo (pueden cambiar entre versiones).
   const saved = new Map((raw.agents ?? []).map((a) => [a.id, a]));

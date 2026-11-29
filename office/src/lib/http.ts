@@ -9,7 +9,7 @@ import { DecisionError } from "@/orchestrator/decisions";
 export async function handle(fn: () => Promise<unknown>): Promise<NextResponse> {
   try {
     const out = await fn();
-    return out instanceof NextResponse ? out : NextResponse.json(out ?? { ok: true });
+    return out instanceof Response ? (out as NextResponse) : NextResponse.json(out ?? { ok: true });
   } catch (e) {
     if (e instanceof ZodError) return NextResponse.json({ error: "Datos no válidos", issues: e.issues }, { status: 400 });
     const msg = e instanceof Error ? e.message : String(e);

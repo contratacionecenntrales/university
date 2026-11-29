@@ -202,6 +202,34 @@ describe("Oficina virtual en el navegador", () => {
     await light.close();
   });
 
+  it("Jarvis: briefing, sugerencias, órdenes por chat y confirmación de propuestas", async () => {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByRole("tab", { name: /Jarvis/ }).click();
+    await expect.poll(() => page.getByText("Briefing").isVisible()).toBe(true);
+    // sugerencia rápida
+    await page.getByRole("button", { name: "¿Cómo vamos?" }).click();
+    await expect.poll(() => page.getByText(/Vamos por el tick/).last().isVisible(), { timeout: 10_000 }).toBe(true);
+    // orden por chat: pausa el email -> el mapa lo refleja
+    const input = page.getByRole("textbox", { name: "Mensaje para Jarvis" });
+    await input.fill("pausa el email");
+    await input.press("Enter");
+    await expect.poll(async () => page.locator('[data-agent="sequencer"]').getAttribute("class"), { timeout: 10_000 }).toContain("paused");
+    await input.fill("reanuda el email");
+    await input.press("Enter");
+    await expect.poll(async () => page.locator('[data-agent="sequencer"]').getAttribute("class"), { timeout: 10_000 }).not.toContain("paused");
+    // propuesta con confirmación
+    await input.fill("sube la cuota diaria a 555");
+    await input.press("Enter");
+    const card = page.locator("[data-proposal]").last();
+    await expect.poll(() => card.isVisible(), { timeout: 10_000 }).toBe(true);
+    expect((await state()).policy.dailySendCap).not.toBe(555);
+    await card.getByRole("button", { name: "Confirmar" }).click();
+    await expect.poll(async () => (await state()).policy.dailySendCap, { timeout: 10_000 }).toBe(555);
+    await expect.poll(() => page.getByText(/Confirmado: Cambiar política/).last().isVisible()).toBe(true);
+    // el agente del mapa se llama Jarvis
+    expect(await page.locator('[data-agent="director"]').getAttribute("aria-label")).toMatch(/^Jarvis/);
+  });
+
   it("ningún error en consola durante toda la sesión", () => {
     expect(errors).toEqual([]);
   });

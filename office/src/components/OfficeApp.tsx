@@ -9,6 +9,7 @@ import { AgentPanel } from "./AgentPanel";
 import { AutonomyModal } from "./AutonomyModal";
 import { BrainModal } from "./BrainModal";
 import { DecisionTray } from "./DecisionTray";
+import { JarvisPanel } from "./JarvisPanel";
 import { OfficeMap, type MapFilters } from "./OfficeMap";
 import { TopBar } from "./TopBar";
 import { STATUS_LABEL, STATUS_VAR, StatusPill } from "./ui";
@@ -24,6 +25,7 @@ export function OfficeApp() {
   const [selected, setSelected] = useState<string | null>(null);
   const [modal, setModal] = useState<"brain" | "vault" | "autonomy" | null>(null);
   const [filters, setFilters] = useState<MapFilters>({ zone: "all", status: "all" });
+  const [side, setSide] = useState<"jarvis" | "activity">("jarvis");
   const names = useMemo(() => new Map(snap?.agents.map((a) => [a.id, a.name]) ?? []), [snap?.agents]);
 
   if (!snap) {
@@ -36,7 +38,7 @@ export function OfficeApp() {
       <TopBar snap={snap} connected={connected} filters={filters} setFilters={setFilters}
         onOpenBrain={() => setModal("brain")} onOpenVault={() => setModal("vault")} onOpenAutonomy={() => setModal("autonomy")} />
 
-      <main className="mx-auto grid max-w-[1600px] gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <main className="mx-auto grid max-w-[1600px] gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_400px]">
         <section className="rounded-2xl border border-line bg-panel p-2">
           <OfficeMap snap={snap} selected={selected} onSelect={setSelected} filters={filters}
             onOpenBrain={() => setModal("brain")} onOpenVault={() => setModal("vault")} />
@@ -47,8 +49,16 @@ export function OfficeApp() {
           </div>
         </section>
 
-        <aside className="flex max-h-[720px] min-h-[320px] flex-col rounded-2xl border border-line bg-panel">
-          <h2 className="border-b border-line px-4 py-2.5 text-sm font-semibold">Actividad en vivo</h2>
+        <aside className="flex h-[720px] min-h-[420px] flex-col rounded-2xl border border-line bg-panel">
+          <div className="flex border-b border-line" role="tablist">
+            {([["jarvis", "🤖 Jarvis"], ["activity", "Actividad en vivo"]] as const).map(([k, l]) => (
+              <button key={k} role="tab" aria-selected={side === k} onClick={() => setSide(k)}
+                className={`flex-1 px-4 py-2.5 text-sm ${side === k ? "border-b-2 border-learning font-semibold" : "text-muted hover:text-fg"}`}>
+                {l}{k === "jarvis" && snap.jarvis.proposals.length > 0 && <span className="ml-1.5 rounded-full bg-needs px-1.5 text-[11px] text-black">{snap.jarvis.proposals.length}</span>}
+              </button>
+            ))}
+          </div>
+          {side === "jarvis" ? <JarvisPanel snap={snap} /> : (
           <ul className="flex-1 space-y-2 overflow-y-auto px-4 py-3 text-[13px]">
             {feed.length === 0 && <li className="text-muted">Pulsa <b>▶ Paso</b> o activa el <b>Auto-Pilot 24/7</b> para que el equipo empiece a trabajar.</li>}
             {feed.map((e) => (
@@ -61,6 +71,7 @@ export function OfficeApp() {
               </li>
             ))}
           </ul>
+          )}
         </aside>
 
         {/* Lista accesible de agentes (útil en móvil, donde el mapa es pequeño) */}

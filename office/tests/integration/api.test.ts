@@ -188,6 +188,27 @@ describe("webhooks", () => {
   });
 });
 
+describe("Jarvis", () => {
+  it("briefing, conversación, acciones y propuestas con confirmación", async () => {
+    const g = await json<{ mode: string; briefing: string; messages: unknown[] }>(await s.api("/api/jarvis"));
+    expect(g.mode).toBe("mock");
+    expect(g.briefing).toMatch(/^Tick \d+/);
+    const r1 = await json<{ reply: string; actions: { tool: string }[] }>(await s.api("/api/jarvis", { method: "POST", json: { message: "lanza 10 ciclos" } }));
+    expect(r1.actions[0]!.tool).toBe("ejecutar_ciclos");
+    const r2 = await json<{ proposals: { id: string }[] }>(await s.api("/api/jarvis", { method: "POST", json: { message: "sube la cuota diaria a 777" } }));
+    expect(r2.proposals).toHaveLength(1);
+    const st = await json<OfficeSnapshot>(await s.api("/api/state"));
+    expect(st.jarvis.proposals.map((p) => p.id)).toContain(r2.proposals[0]!.id);
+    expect(st.policy.dailySendCap).not.toBe(777);
+    expect((await s.api(`/api/jarvis/proposals/${r2.proposals[0]!.id}`, { method: "POST", json: { approve: true } })).status).toBe(200);
+    expect((await json<OfficeSnapshot>(await s.api("/api/state"))).policy.dailySendCap).toBe(777);
+    expect((await s.api(`/api/jarvis/proposals/${r2.proposals[0]!.id}`, { method: "POST", json: { approve: true } })).status).toBe(409);
+    expect((await s.api(`/api/jarvis/proposals/no-existe`, { method: "POST", json: { approve: true } })).status).toBe(404);
+    expect((await s.api("/api/jarvis", { method: "POST", json: { message: "" } })).status).toBe(400);
+    expect((await fetch(`${s.url}/api/jarvis`)).status).toBe(401); // protegido por la contraseña del panel
+  });
+});
+
 describe("persistencia y reinicio", () => {
   it("el estado sobrevive a reiniciar el servidor; reset lo devuelve a cero", async () => {
     const before = await json<OfficeSnapshot>(await s.api("/api/state"));
