@@ -1,0 +1,85 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+import type { AgentEvent } from "@/domain/types";
+import { useOffice } from "@/hooks/useOffice";
+
+import { AgentPanel } from "./AgentPanel";
+import { AutonomyModal } from "./AutonomyModal";
+import { BrainModal } from "./BrainModal";
+import { DecisionTray } from "./DecisionTray";
+import { OfficeMap, type MapFilters } from "./OfficeMap";
+import { TopBar } from "./TopBar";
+import { STATUS_LABEL, STATUS_VAR, StatusPill } from "./ui";
+import { VaultModal } from "./VaultModal";
+
+const EVENT_ICON: Partial<Record<AgentEvent["type"], string>> = {
+  email_sent: "✉", email_bounced: "⚠", spam_complaint: "⛔", reply: "↩", call: "☎", meeting_booked: "📅", learning: "✦",
+  anomaly: "⚠", decision_created: "?", decision_resolved: "✓", error: "✕", instruction: "👤", chat: "💬", lead_moved: "→",
+};
+
+export function OfficeApp() {
+  const { snap, connected } = useOffice();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [modal, setModal] = useState<"brain" | "vault" | "autonomy" | null>(null);
+  const [filters, setFilters] = useState<MapFilters>({ zone: "all", status: "all" });
+  const names = useMemo(() => new Map(snap?.agents.map((a) => [a.id, a.name]) ?? []), [snap?.agents]);
+
+  if (!snap) {
+    return <div className="grid min-h-dvh place-items-center text-sm text-muted">Conectando con la oficina…</div>;
+  }
+  const feed = [...snap.recentEvents].filter((e) => e.type !== "lead_moved").reverse().slice(0, 40);
+
+  return (
+    <div className="min-h-dvh">
+      <TopBar snap={snap} connected={connected} filters={filters} setFilters={setFilters}
+        onOpenBrain={() => setModal("brain")} onOpenVault={() => setModal("vault")} onOpenAutonomy={() => setModal("autonomy")} />
+
+      <main className="mx-auto grid max-w-[1600px] gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <section className="rounded-2xl border border-line bg-panel p-2">
+          <OfficeMap snap={snap} selected={selected} onSelect={setSelected} filters={filters}
+            onOpenBrain={() => setModal("brain")} onOpenVault={() => setModal("vault")} />
+          <div className="flex flex-wrap gap-x-4 gap-y-1 px-3 pb-2 text-xs text-muted">
+            {(Object.keys(STATUS_LABEL) as (keyof typeof STATUS_LABEL)[]).map((s) => (
+              <span key={s} className="flex items-center gap-1.5"><i className="size-2 rounded-full" style={{ background: STATUS_VAR[s] }} />{STATUS_LABEL[s]}</span>
+            ))}
+          </div>
+        </section>
+
+        <aside className="flex max-h-[720px] min-h-[320px] flex-col rounded-2xl border border-line bg-panel">
+          <h2 className="border-b border-line px-4 py-2.5 text-sm font-semibold">Actividad en vivo</h2>
+          <ul className="flex-1 space-y-2 overflow-y-auto px-4 py-3 text-[13px]">
+            {feed.length === 0 && <li className="text-muted">Pulsa <b>▶ Paso</b> o activa el <b>Auto-Pilot 24/7</b> para que el equipo empiece a trabajar.</li>}
+            {feed.map((e) => (
+              <li key={e.id} className="grid grid-cols-[18px_1fr] gap-2">
+                <span className={e.type === "anomaly" || e.type === "error" || e.type === "spam_complaint" ? "text-paused" : e.type === "learning" ? "text-learning" : "text-muted"}>{EVENT_ICON[e.type] ?? "•"}</span>
+                <span>
+                  <button className="font-medium hover:underline" onClick={() => setSelected(e.agentId)}>{names.get(e.agentId) ?? e.agentId}</button>
+                  <span className="text-muted"> · #{e.tick}</span><br />{e.message}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </aside>
+
+        {/* Lista accesible de agentes (útil en móvil, donde el mapa es pequeño) */}
+        <section className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:hidden">
+          {snap.agents.map((a) => (
+            <button key={a.id} onClick={() => setSelected(a.id)} className="rounded-xl border border-line bg-panel p-3 text-left">
+              <div className="truncate text-sm font-semibold">{a.name}</div>
+              <div className="mt-1"><StatusPill status={a.status} /></div>
+            </button>
+          ))}
+        </section>
+
+        <div className="xl:col-span-2"><DecisionTray snap={snap} /></div>
+      </main>
+
+      <AgentPanel agentId={selected} version={snap.metrics.tick + snap.decisions.length} onClose={() => setSelected(null)} />
+      <BrainModal open={modal === "brain"} onClose={() => setModal(null)} agents={snap.agents} version={snap.metrics.tick} />
+      <VaultModal open={modal === "vault"} onClose={() => setModal(null)} snap={snap} />
+      <AutonomyModal open={modal === "autonomy"} onClose={() => setModal(null)} snap={snap} />
+    </div>
+  );
+}

@@ -1,0 +1,59 @@
+import { ZONES } from "@/domain/catalog";
+import {
+  AGENT_STATUSES, LEAD_STAGES, type AgentStatus, type ConnectorStatus, type GlobalMetrics, type LeadStage, type OfficeData,
+  type OfficeSnapshot,
+} from "@/domain/types";
+
+import { channelHealth } from "@/agents/behaviors";
+
+export function globalMetrics(d: Readonly<OfficeData>): GlobalMetrics {
+  const byStage = Object.fromEntries(LEAD_STAGES.map((s) => [s, 0])) as Record<LeadStage, number>;
+  for (const l of d.leads) byStage[l.stage]++;
+  const agentsByStatus = Object.fromEntries(AGENT_STATUSES.map((s) => [s, 0])) as Record<AgentStatus, number>;
+  for (const a of d.agents) agentsByStatus[a.status]++;
+  let sent = 0, replies = 0;
+  for (const e of d.events) {
+    if (e.type === "email_sent" && !e.payload?.followup) sent++;
+    if (e.type === "reply") replies++;
+  }
+  const h = channelHealth({ d: d as OfficeData });
+  return {
+    tick: d.counters.tick,
+    leadsTotal: d.leads.length,
+    byStage,
+    sentToday: d.counters.sentToday,
+    replyRatePct: sent ? Math.round((replies / sent) * 1000) / 10 : 0,
+    bounceRatePct: Math.round(h.bounceRatePct * 10) / 10,
+    spamRatePct: Math.round(h.spamRatePct * 100) / 100,
+    meetings: byStage.meeting + byStage.won,
+    costTodayUsd: Math.round(d.counters.costTodayUsd * 10000) / 10000,
+    tokensToday: d.counters.tokensToday,
+    pendingDecisions: d.decisions.filter((x) => x.status === "pending").length,
+    agentsByStatus,
+  };
+}
+
+export function buildSnapshot(d: Readonly<OfficeData>, mode: "simulation" | "live", connectors: ConnectorStatus[]): OfficeSnapshot {
+  const pending = d.decisions.filter((x) => x.status === "pending");
+  const resolved = d.decisions.filter((x) => x.status === "resolved").slice(-25);
+  const m = globalMetrics(d);
+  return {
+    mode,
+    zones: ZONES,
+    agents: d.agents,
+    decisions: [...pending, ...resolved],
+    experiments: d.experiments.slice(-6),
+    sources: d.sources,
+    policy: d.policy,
+    metrics: m,
+    vault: {
+      total: d.leads.length,
+      qualified: m.byStage.qualified,
+      inPipeline: m.byStage.contacted + m.byStage.replied + m.byStage.meeting,
+      suppressed: d.suppression.length,
+    },
+    // Para el feed: los movimientos de etapa se consultan en el Lead Vault, aquí solo hechos relevantes
+    recentEvents: d.events.filter((e) => e.type !== "lead_moved").slice(-60),
+    connectors,
+  };
+}

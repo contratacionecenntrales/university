@@ -1,0 +1,236 @@
+# Oficina Virtual Autónoma — agentes de IA 24/7
+
+Aplicación Next.js (App Router) + TypeScript + Tailwind que **orquesta y visualiza** un equipo de 17
+agentes de IA. Trabajan en una oficina isométrica dividida en cuatro departamentos (Command, Lead
+Generation, Outreach, Calling) y conectados a una memoria compartida (**Shared Brain**). Un
+**Director** audita el rendimiento y un **Autonomy Engine** decide qué se resuelve solo y qué
+necesita a un humano.
+
+Funciona de inmediato en **modo simulación**, sin claves ni coste. Para el **modo real** se
+conectan Claude y webhooks (n8n, Make, Zapier o tus propios endpoints).
+
+![Oficina virtual](../docs/oficina-next.png)
+
+---
+
+## 1. Arquitectura
+
+```
+┌───────────────────────────── Navegador (React, cliente) ─────────────────────────────┐
+│  TopBar (KPIs, Auto-Pilot, velocidad, filtros)   OfficeMap (SVG isométrico, zoom/pan) │
+│  AgentPanel (ficha + chat)   DecisionTray (Decide/Approve/Pick)   Brain/Vault/Autonomía│
+│                    ▲ SSE /api/stream (instantánea por tick)   │ fetch (acciones)       │
+└────────────────────┼──────────────────────────────────────────┼──────────────────────┘
+                     │                                          ▼
+┌────────────────────┴──────── Servidor Next.js (Node, un proceso) ─────────────────────┐
+│  app/api/*  Route Handlers (validación Zod)                                            │
+│        │                                                                               │
+│  orchestrator/engine.ts  ── singleton: bucle de ticks, comandos, suscriptores SSE      │
+│        ├─ tick.ts        agentes (RUN_ORDER) → respuestas → Director → Autonomía → estados
+│        ├─ director.ts    anomalías (caída de respuesta, presupuesto, fuentes), aprendizajes
+│        ├─ autonomy.ts    auto-resolución por riesgo, tope de gasto, cambio de día       │
+│        ├─ decisions.ts   ejecución de la opción elegida (humano o autonomía)            │
+│        └─ context.ts     eventos, costes, locks de leads, decisiones                    │
+│  agents/behaviors.ts     comportamiento de los 17 agentes (colas por etapa, capacidad)  │
+│  brain/shared-brain.ts   reglas/conocimiento/scripts/aprendizajes con ámbito y prioridad│
+│  connectors/             interfaces tipadas · mock (por defecto) · live (Claude/webhooks)│
+│  db/store.ts             almacén en memoria con mutex (un único escritor) + guardado    │
+│  db/adapters.ts          JSON (por defecto) · PostgreSQL/Supabase · memoria (tests)     │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+**Cómo se comunican las piezas**
+
+1. **Cada tick**, el motor ejecuta a los agentes en orden (de la parte final del embudo hacia el
+   principio, para ir vaciando colas). Cada agente toma leads de su etapa con un **lock** (un lead
+   nunca lo trabajan dos agentes a la vez), llama a sus **conectores** y deja **eventos**, coste y
+   tokens.
+2. Los agentes que usan el LLM reciben en el prompt de sistema el bloque del **Shared Brain** que
+   les corresponde: entradas activas, por prioridad, filtradas por ámbito (todos o agentes
+   concretos).
+3. El **Director** (cada N ticks) audita métricas y genera **decisiones**. Entregabilidad y Tests
+   A/B también generan decisiones al momento.
+4. El **Autonomy Engine** resuelve solo lo de bajo riesgo pasado el periodo de gracia, pausa
+   canales degradados y frena el gasto. **Las decisiones críticas nunca se auto-resuelven.**
+5. El estado de cada agente (`working`, `idle`, `paused`, `learning`, `needs_decision`) **sale de
+   lo que ha hecho en ese tick**. La interfaz lo recibe por **SSE** y lo pinta en el mapa.
+6. Todas las mutaciones (ticks y acciones humanas) pasan por `Store.mutate`, que las **serializa**.
+   No hay condiciones de carrera.
+
+### Estructura de carpetas
+
+```
+office/
+├─ src/
+│  ├─ domain/        types.ts (todos los tipos) · catalog.ts (zonas, 17 agentes, política, brain semilla)
+│  ├─ agents/        behaviors.ts (lógica de cada agente) · schemas.ts (salidas Zod del LLM)
+│  ├─ brain/         shared-brain.ts
+│  ├─ orchestrator/  engine · tick · director · autonomy · decisions · context · snapshot
+│  ├─ connectors/    types · mock · live · index (selección por entorno)
+│  ├─ db/            store · adapters (json / postgres / memory)
+│  ├─ lib/           sim (RNG, datos realistas) · http · schemas (validación API)
+│  ├─ hooks/         useOffice (SSE + sondeo de respaldo)
+│  ├─ components/    OfficeMap · TopBar · AgentPanel · DecisionTray · BrainModal · VaultModal · AutonomyModal · ui
+│  ├─ app/           page, layout, globals.css, api/*
+│  └─ middleware.ts  autenticación básica opcional
+├─ tests/            engine.test.ts (Vitest)
+└─ scripts/          tick.ts (cron) · reset.ts
+```
+
+---
+
+## 2. Esquema de datos
+
+Los tipos completos están en [`src/domain/types.ts`](src/domain/types.ts). Resumen:
+
+| Colección | Campos principales |
+|---|---|
+| `agents` | id, name, kind, role, zone, position {x,y}, status, currentTask, systemPrompt, baseRules[], capacity, pausedBy/Reason, metrics {tasksTotal, errorsTotal, tokensTotal, costUsdTotal, recent[], kpiLabel/Value}, lastHeartbeat |
+| `shared_brain_entries` (`brain`) | id, category `rule│knowledge│learning│script`, title, content, priority 1–5, scope `"all"│agentId[]`, tags, active, updatedBy, timestamps |
+| `leads` | id, company, contact, email, phone, sector, city, employees, channel, stage, score, source, variantId, touches, lockedBy/lockUntilTick, history[], metadata |
+| `agent_events` (`events`) | id, tick, timestamp, agentId, type, message, payload, costUsd, tokens |
+| `decisions` | id, agentId, kind `decide│approve│pick│objection│alert`, title, context, options[{id,label,description,action,recommended}], risk, status `pending│resolved`, resolution {optionId, by `human│autonomy`, note, at} |
+| `experiments` | id, name, channel, status, variants[{subject, angle, sent, replies, bounces}], winnerId |
+| `sources` | id, name, active, quality, leads, sent, bounces |
+| `policy` | autopilot, tickMs, autoResolveMaxRisk, autoResolveAfterTicks, autoPauseDegradedChannels, autoRotateWinners, dailySendCap, dailyBudgetUsd, thresholds{…}, directorEveryTicks |
+
+Etapas de un lead: `sourced → enriched → verified → qualified → contacted → replied → meeting → won`,
+con salidas `lost`, `disqualified` y `unsubscribed`. Las bajas y quejas entran en `suppression` y no
+se vuelve a contactar a esa persona por ningún canal.
+
+---
+
+## 3. Catálogo de agentes (17)
+
+| Zona | Agente | Qué hace | Genera decisiones |
+|---|---|---|---|
+| Command | **Director** | Audita métricas cada N ticks: caída de respuesta, presupuesto, fuentes con rebote; escribe aprendizajes; resume con el LLM cada 10 ciclos | Decide / Alert |
+| | Estratega | Calcula la respuesta por sector y escribe "Segmentos prioritarios" en el Shared Brain (el Archivista lo usa al puntuar) | — |
+| | Investigador | Abre fuentes nuevas, algunas de mala calidad, como en la realidad | — |
+| | Analista | Coste por reunión | — |
+| Lead Gen | Prospector | Capta empresas de las fuentes activas y quita duplicados por dominio | — |
+| | Enriquecedor | Completa contacto, email y teléfono (conector de enriquecimiento) | — |
+| | Verificador | Valida emails, descarta personales y bajas | — |
+| | Archivista | Puntúa con el ICP y los segmentos prioritarios; custodia el Lead Vault | — |
+| Outreach | Copywriter | Crea variantes con el LLM: siempre hay un experimento, y la campeona se enfrenta a una retadora | — |
+| | Secuencias Email | Primer contacto y hasta 2 seguimientos, con cuota diaria y espaciado | — |
+| | WhatsApp | Solo a leads que ya han respondido (nunca en frío) | — |
+| | Entregabilidad | Rebote/spam en ventana deslizante: pausa el email, desactiva la fuente culpable | Decide |
+| | Tests A/B | Test z de dos proporciones con muestra mínima | Pick |
+| Calling | Agente de voz | Llama a quien respondió o a leads de teléfono con score alto; horario 9–19 en modo real | — |
+| | Objeciones | Usa scripts del Shared Brain; si la objeción es nueva, propone una respuesta para guardarla como script | Objeción |
+| | Agenda | Reserva en el calendario y avisa al CRM | — |
+| | Cierre | Seguimiento tras la reunión; los descuentos siempre necesitan aprobación humana | Approve (riesgo alto) |
+
+Los prompts y las reglas base de cada agente están en [`src/domain/catalog.ts`](src/domain/catalog.ts).
+
+### Ciclo de aprendizaje real (ejemplos que verás en la simulación)
+
+- Una **objeción nueva** («Nos preocupa la privacidad») crea una decisión. Al aprobarla (o al
+  resolverla la autonomía, si es de riesgo bajo) se guarda como script, y la próxima vez el equipo
+  la resuelve solo.
+- Una **fuente mala** dispara rebotes. Entregabilidad pausa el email y desactiva la fuente. Tú
+  decides si reanudar al 50 %, y el Director restaura el 100 % cuando el canal está sano.
+- Un **test A/B** con resultado significativo propone la ganadora, que pasa a ser campeona contra
+  una nueva retadora. El resultado queda como aprendizaje en el Shared Brain.
+
+---
+
+## 4. Instalación y ejecución
+
+Requisitos: Node 20 o superior.
+
+```bash
+cd office
+npm install
+npm run dev            # http://localhost:3000
+```
+
+1. Pulsa **▶ Paso** o **⏩ ×25** para avanzar ciclos, o activa **Auto-Pilot 24/7**.
+2. Haz clic en cualquier agente para abrir su ficha. Desde ahí puedes pausarlo o reanudarlo,
+   escribirle por chat y guardar la instrucción como regla.
+3. Resuelve decisiones en la bandeja inferior. Las marcadas con ★ son la opción recomendada, que la
+   autonomía elegirá si nadie decide a tiempo y el riesgo lo permite.
+4. Usa **🧠 Shared Brain** para gestionar la memoria, **🗄 Lead Vault** para ver los leads con su
+   historial y las fuentes, y **⚙ Autonomía** para ajustar políticas y ver el estado de los
+   conectores.
+
+Otros comandos:
+
+```bash
+npm test               # 15 tests del motor (Vitest)
+npm run typecheck
+npm run build && npm start   # producción
+npm run tick -- 10     # 10 ciclos desde la terminal (cron)
+npm run reset          # vuelve a los datos semilla (¡borra todo!)
+```
+
+El estado se guarda en `data/office.json`. Para Supabase/Postgres usa `STORAGE_DRIVER=postgres` y
+`DATABASE_URL`: las tablas `office_docs` y `office_events` se crean solas.
+
+### Despliegue
+
+- **VPS o contenedor (recomendado):** `npm run build && npm start` detrás de un proxy con HTTPS. El
+  piloto automático vive en el proceso del servidor. Ejecuta **una sola instancia**, porque es
+  quien escribe el estado.
+- **Serverless (Vercel, etc.):** no hay proceso persistente. Programa un cron que llame a
+  `POST /api/engine {"action":"tick"}` y usa `STORAGE_DRIVER=postgres`.
+- Activa `OFFICE_ADMIN_PASSWORD` para proteger el panel y `WEBHOOK_SECRET` para los webhooks.
+
+---
+
+## 5. Conectar APIs reales
+
+Copia `.env.example` a `.env.local` y pon `OFFICE_MODE=live`. Cada conector pasa a ser real solo si
+defines su variable; si no, sigue simulado. El estado de cada uno aparece en ⚙ Autonomía.
+
+| Conector | Variable | Contrato |
+|---|---|---|
+| LLM | `ANTHROPIC_API_KEY` (+ `ANTHROPIC_MODEL`, por defecto `claude-opus-5-5`) | Salidas estructuradas con Zod. Si Claude rechaza una petición, el servidor la reintenta con otro modelo |
+| Fuentes de leads | `LEADS_WEBHOOK_URL` | Recibe `{source,max}` y devuelve `{leads:[{company,email,phone,sector,city,website}]}`. También puedes **empujar** leads a `POST /api/webhooks/leads` |
+| Enriquecimiento | `ENRICH_WEBHOOK_URL` | Recibe `{company,website,city}` y devuelve `{contact,email,phone,employees,found}` (Apollo, Hunter, Clearbit…) |
+| Email | `EMAIL_WEBHOOK_URL` | Recibe `{to,subject,body,leadId,variantId}` y devuelve `{status}`. El envío lo hace n8n (SMTP, Resend…) |
+| WhatsApp | `WHATSAPP_WEBHOOK_URL` | Igual que el email; usa WhatsApp Business API con plantillas aprobadas |
+| Voz | `VOICE_WEBHOOK_URL` | Recibe `{leadId,phone,contact,company,script}`. El resultado vuelve a `/api/webhooks/events` |
+| Calendario | `CALENDAR_WEBHOOK_URL` | Recibe `{leadId,email,contact,company}` y devuelve `{booked,slot}` (Cal.com, Google Calendar) |
+| CRM | `CRM_WEBHOOK_URL` | Recibe `{event,lead}` para `meeting_booked`, `won`, `lost` y `unsubscribed` |
+| Backend agencia (Python) | `AGENCY_API_URL` + `AGENCY_API_KEY` | Cuando se agenda una reunión, envía el lead a `POST /api/leads/ingest` del backend Python, con su catálogo, presupuestos y políticas |
+
+**Desenlaces reales → la oficina** (`POST /api/webhooks/events`, cabecera `x-webhook-secret`):
+
+```json
+{ "type": "reply",  "email": "info@empresa.es", "positive": true }
+{ "type": "bounce", "leadId": "lead_..." }
+{ "type": "spam",   "email": "info@empresa.es" }
+{ "type": "unsubscribe", "email": "info@empresa.es" }
+{ "type": "call", "leadId": "lead_...", "outcome": "objection", "objection": "Es caro" }
+```
+
+**Coste en modo real:** el LLM se usa para crear variantes (dos por experimento, no una por
+email), para objeciones nuevas, para el resumen del Director y para el chat. Los emails se generan
+con la plantilla de la variante, así que el gasto queda acotado. Además existe el tope
+`dailyBudgetUsd`.
+
+### Cumplimiento (España/UE)
+
+Cada lead guarda su `source`. Los emails personales se descartan en frío, las bajas y quejas se
+suprimen en todos los canales, WhatsApp solo se usa con leads que ya han respondido, la voz se
+presenta como asistente virtual y respeta el horario, y los descuentos requieren humano. Revisa
+la base legal (RGPD/LSSI) con tu asesor antes de activar el modo real.
+
+---
+
+## API
+
+| Método | Ruta | Uso |
+|---|---|---|
+| GET | `/api/state` | Instantánea completa |
+| GET | `/api/stream` | SSE en tiempo real |
+| POST | `/api/engine` | `{action: tick│start│stop│reset, ticks?}` |
+| GET/PATCH | `/api/policy` | Políticas de autonomía |
+| GET/POST | `/api/agents/:id` | Ficha / `{action: pause│resume}` |
+| POST | `/api/agents/:id/command` | `{message, saveAsRule}` |
+| GET/POST | `/api/brain` · PATCH/DELETE `/api/brain/:id` | Shared Brain |
+| POST | `/api/decisions/:id` | `{optionId, note?}` |
+| GET | `/api/leads?stage=&q=` · `/api/leads/:id` | Lead Vault |
+| POST | `/api/webhooks/leads` · `/api/webhooks/events` | Entradas reales |

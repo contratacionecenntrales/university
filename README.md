@@ -21,7 +21,16 @@ marketing/auditorías y oficinas virtuales.
                PANEL (aprobaciones + KPIs + "Pregunta a Jarvis")  ·  n8n (cron, webhooks, IMAP)
 ```
 
-## Oficina virtual (`/oficina`)
+## Oficina Virtual Autónoma (Next.js) — `office/`
+
+Aplicación independiente en Next.js + TypeScript + Tailwind, con 17 agentes, Shared Brain, Director,
+Autonomy Engine y Lead Vault. Funciona en modo simulación sin claves, y en modo real con Claude y
+webhooks. Puede enviar las reuniones agendadas a este backend Python (`AGENCY_API_URL`).
+Instrucciones en [`office/README.md`](office/README.md).
+
+![Oficina Next.js](docs/oficina-next.png)
+
+## Oficina virtual del backend Python (`/oficina`)
 
 ![Oficina virtual](docs/oficina-virtual.png)
 

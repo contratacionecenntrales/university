@@ -1,0 +1,232 @@
+// Motor: singleton en el proceso del servidor. Ejecuta ticks (piloto automático o bajo
+// demanda), serializa mutaciones a través del Store y notifica a los suscriptores (SSE).
+import { addEntry, contextFor, deleteEntry, updateEntry, type BrainInput } from "@/brain/shared-brain";
+import { AgentReply } from "@/agents/schemas";
+import { buildConnectors, connectorStatuses, officeMode, type Connectors } from "@/connectors";
+import { adapterFromEnv, type PersistenceAdapter } from "@/db/adapters";
+import { Store } from "@/db/store";
+import type { AutonomyPolicy, Lead, OfficeSnapshot } from "@/domain/types";
+import { createRng, type Rng, uid } from "@/lib/sim";
+
+import { applyCallOutcome, registerReply } from "@/agents/behaviors";
+import { pauseAgent, resumeAgent, type TickCtx } from "./context";
+import { resolveDecision } from "./decisions";
+import { buildSnapshot } from "./snapshot";
+import { runTick } from "./tick";
+
+type Listener = (s: OfficeSnapshot) => void;
+
+export class Engine {
+  readonly store: Store;
+  readonly connectors: Connectors;
+  readonly mode: "simulation" | "live";
+  private rng: Rng;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private listeners = new Set<Listener>();
+  private ticking = false;
+
+  constructor(opts: { adapter?: PersistenceAdapter; connectors?: Connectors; rng?: Rng; mode?: "simulation" | "live" } = {}) {
+    this.store = new Store(opts.adapter ?? adapterFromEnv());
+    this.connectors = opts.connectors ?? buildConnectors();
+    this.mode = opts.mode ?? officeMode();
+    this.rng = opts.rng ?? createRng();
+  }
+
+  // ------------------------------------------------------------ ticks
+
+  /** Ejecuta un tick. Si ya hay uno en curso, no se solapa (lock). */
+  async tick(): Promise<{ ran: boolean; tick: number }> {
+    if (this.ticking) return { ran: false, tick: await this.store.read((d) => d.counters.tick) };
+    this.ticking = true;
+    try {
+      const t = await this.store.mutate(async (d) => (await runTick(d, { rng: this.rng, connectors: this.connectors, mode: this.mode })).tick);
+      await this.broadcast();
+      return { ran: true, tick: t };
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  async runTicks(n: number): Promise<void> {
+    for (let i = 0; i < n; i++) await this.tick();
+  }
+
+  /** Arranca el bucle si la política tiene el piloto automático activo. */
+  async syncLoop(): Promise<void> {
+    const policy = await this.store.read((d) => d.policy);
+    if (policy.autopilot && !this.timer) this.schedule(policy.tickMs);
+    if (!policy.autopilot && this.timer) { clearTimeout(this.timer); this.timer = null; }
+  }
+
+  private schedule(ms: number) {
+    this.timer = setTimeout(async () => {
+      try { await this.tick(); } catch (e) { console.error("[engine] tick falló", e); }
+      const p = await this.store.read((d) => d.policy);
+      this.timer = null;
+      if (p.autopilot) this.schedule(p.tickMs);
+    }, ms);
+  }
+
+  get running(): boolean { return this.timer !== null; }
+
+  // ------------------------------------------------------------ lectura / suscripción
+
+  async snapshot(): Promise<OfficeSnapshot> {
+    return this.store.read((d) => structuredClone(buildSnapshot(d, this.mode, connectorStatuses(this.connectors))));
+  }
+
+  subscribe(fn: Listener): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private async broadcast() {
+    if (!this.listeners.size) return;
+    const s = await this.snapshot();
+    for (const fn of this.listeners) { try { fn(s); } catch { /* cliente desconectado */ } }
+  }
+
+  // ------------------------------------------------------------ comandos
+
+  async setPolicy(patch: Partial<AutonomyPolicy>): Promise<AutonomyPolicy> {
+    const p = await this.store.mutate((d) => {
+      const t = { ...d.policy.thresholds, ...(patch.thresholds ?? {}) };
+      d.policy = { ...d.policy, ...patch, thresholds: t };
+      d.policy.tickMs = Math.min(60_000, Math.max(250, d.policy.tickMs));
+      d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: new Date().toISOString(), agentId: "director", type: "system",
+        message: `Política actualizada: ${Object.keys(patch).join(", ")}` });
+      return d.policy;
+    });
+    await this.syncLoop();
+    await this.broadcast();
+    return p;
+  }
+
+  async resolve(decisionId: string, optionId: string, note = ""): Promise<void> {
+    await this.store.mutate((d) => {
+      resolveDecision(d, decisionId, optionId, "human", note);
+      refreshStatuses(d);
+    });
+    await this.broadcast();
+  }
+
+  async setAgentPaused(agentId: string, paused: boolean, reason = "Pausa manual"): Promise<void> {
+    await this.store.mutate((d) => {
+      const a = d.agents.find((x) => x.id === agentId);
+      if (!a) throw new Error("Agente no encontrado");
+      if (paused) pauseAgent(d, agentId, "human", reason); else resumeAgent(d, agentId);
+      d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: new Date().toISOString(), agentId, type: "status_change",
+        message: `${a.name} ${paused ? "pausado" : "reanudado"} por humano${paused ? `: ${reason}` : ""}` });
+      refreshStatuses(d);
+    });
+    await this.broadcast();
+  }
+
+  /** Chat/instrucción directa a un agente. Opcionalmente la guarda como regla en el Shared Brain. */
+  async command(agentId: string, message: string, saveAsRule: boolean): Promise<string> {
+    const text = message.trim().slice(0, 2000);
+    if (!text) throw new Error("Mensaje vacío");
+    const answer = await this.store.mutate(async (d) => {
+      const a = d.agents.find((x) => x.id === agentId);
+      if (!a) throw new Error("Agente no encontrado");
+      const now = new Date().toISOString();
+      if (saveAsRule) addEntry(d, { category: "rule", title: `Instrucción para ${a.name}`, content: text, priority: 4, scope: [agentId] }, "humano", now);
+      d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: now, agentId, type: "instruction", message: `Humano: ${text}`, payload: { saveAsRule } });
+      const recent = d.events.filter((e) => e.agentId === agentId).slice(-12).map((e) => `- ${e.message}`).join("\n");
+      const r = await this.connectors.llm.complete({
+        system: `${a.systemPrompt}\nReglas propias: ${a.baseRules.join("; ")}\n\n${contextFor(d, agentId)}\n\n` +
+          "Respondes a tu responsable humano en español, breve y concreto. No puedes saltarte políticas; si piden algo fuera de política, explica que se gestiona en la bandeja de decisiones.",
+        prompt: `Estado: ${a.status}. Tarea actual: ${a.currentTask ?? "ninguna"}. KPI ${a.metrics.kpiLabel}: ${a.metrics.kpiValue}.\nActividad reciente:\n${recent}\n\nMensaje: ${text}`,
+        schema: AgentReply, schemaName: "AgentReply", effort: "low", maxTokens: 1200,
+      });
+      a.metrics.tokensTotal += r.tokens;
+      a.metrics.costUsdTotal += r.costUsd;
+      d.counters.costTodayUsd += r.costUsd;
+      d.counters.costTotalUsd += r.costUsd;
+      d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: new Date().toISOString(), agentId, type: "chat", message: r.output.answer,
+        costUsd: r.costUsd, tokens: r.tokens });
+      return r.output.answer;
+    });
+    await this.broadcast();
+    return answer;
+  }
+
+  async brainAdd(input: BrainInput) { const e = await this.store.mutate((d) => addEntry(d, input, "humano")); await this.broadcast(); return e; }
+  async brainUpdate(id: string, patch: Parameters<typeof updateEntry>[2]) { const e = await this.store.mutate((d) => updateEntry(d, id, patch, "humano")); await this.broadcast(); return e; }
+  async brainDelete(id: string) { await this.store.mutate((d) => { deleteEntry(d, id); this.store.markBrainDeleted(id); }); await this.broadcast(); }
+
+  /** Entrada de leads reales (webhook de n8n, Apify, formularios...). */
+  async ingestLeads(raw: { company: string; email?: string | null; phone?: string | null; sector?: string; city?: string; contact?: string; website?: string; employees?: number }[], source: string) {
+    const res = await this.store.mutate((d) => {
+      const now = new Date().toISOString();
+      let created = 0, duplicates = 0;
+      const emails = new Set(d.leads.map((l) => l.email?.toLowerCase()).filter(Boolean));
+      if (!d.sources.some((s) => s.id === source)) d.sources.push({ id: source, name: source, active: true, quality: 0.9, leads: 0, sent: 0, bounces: 0, openedTick: d.counters.tick });
+      for (const r of raw.slice(0, 500)) {
+        if (!r.company?.trim()) continue;
+        if (r.email && emails.has(r.email.toLowerCase())) { duplicates++; continue; }
+        if (r.email) emails.add(r.email.toLowerCase());
+        const lead: Lead = {
+          id: uid("lead"), company: r.company.trim().slice(0, 160), contact: r.contact ?? "", email: r.email ?? null, phone: r.phone ?? null,
+          sector: r.sector ?? "desconocido", city: r.city ?? "", employees: r.employees ?? 0, channel: r.email ? "email" : "phone",
+          stage: "sourced", score: 0, source, variantId: null, touches: 0, lastTouchTick: null, lockedBy: null, lockUntilTick: null,
+          history: [{ at: now, agentId: "prospector", action: "ingesta", detail: source }], metadata: { website: r.website ?? null },
+          createdAt: now, updatedAt: now,
+        };
+        d.leads.push(lead);
+        created++;
+      }
+      const src = d.sources.find((s) => s.id === source);
+      if (src) src.leads += created;
+      return { created, duplicates };
+    });
+    await this.broadcast();
+    return res;
+  }
+
+  /** Desenlaces reales que llegan por webhook (respuesta, rebote, queja, llamada). */
+  async externalEvent(e: { type: "reply" | "bounce" | "spam" | "unsubscribe" | "call"; leadId?: string; email?: string; positive?: boolean; outcome?: string; objection?: string }) {
+    await this.store.mutate((d) => {
+      const lead = d.leads.find((l) => (e.leadId && l.id === e.leadId) || (e.email && l.email?.toLowerCase() === e.email.toLowerCase()));
+      if (!lead) throw new Error("Lead no encontrado");
+      const ctx: TickCtx = { d, tick: d.counters.tick, now: new Date().toISOString(), rng: this.rng, connectors: this.connectors, mode: this.mode, work: new Map() };
+      const sup = (v: string | null) => { if (v && !d.suppression.includes(v.toLowerCase())) d.suppression.push(v.toLowerCase()); };
+      const move = (stage: Lead["stage"], detail: string) => { lead.history.push({ at: ctx.now, agentId: "sequencer", action: `${lead.stage} → ${stage}`, detail }); lead.stage = stage; lead.updatedAt = ctx.now; };
+      if (e.type === "reply" && lead.stage === "contacted") registerReply(ctx, lead, e.positive ?? true);
+      else if (e.type === "bounce") { sup(lead.email); move("disqualified", "rebote (webhook)"); d.events.push({ id: uid("ev"), tick: ctx.tick, timestamp: ctx.now, agentId: "sequencer", type: "email_bounced", message: `Rebote: ${lead.email}`, payload: { leadId: lead.id, sourceId: lead.source } }); }
+      else if (e.type === "spam") { sup(lead.email); move("unsubscribed", "queja de spam (webhook)"); d.events.push({ id: uid("ev"), tick: ctx.tick, timestamp: ctx.now, agentId: "sequencer", type: "spam_complaint", message: `Queja de spam: ${lead.company}`, payload: { leadId: lead.id } }); }
+      else if (e.type === "unsubscribe") { sup(lead.email); sup(lead.phone); move("unsubscribed", "baja (webhook)"); }
+      else if (e.type === "call") applyCallOutcome(ctx, lead, e.outcome ?? "no_answer", e.objection);
+    });
+    await this.broadcast();
+  }
+
+  async reset(): Promise<void> {
+    await this.store.reset();
+    await this.syncLoop();
+    await this.broadcast();
+  }
+}
+
+/** Recalcula estados sin avanzar el tick (tras acciones humanas). */
+function refreshStatuses(d: import("@/domain/types").OfficeData) {
+  const pending = new Set(d.decisions.filter((x) => x.status === "pending").map((x) => x.agentId));
+  for (const a of d.agents) {
+    if (a.pausedBy) { a.status = "paused"; a.currentTask = a.pausedReason; }
+    else if (pending.has(a.id)) a.status = "needs_decision";
+    else if (a.status === "paused" || a.status === "needs_decision") a.status = "idle";
+  }
+}
+
+// ------------------------------------------------------------ singleton por proceso
+
+const g = globalThis as unknown as { __officeEngine?: Engine; __officeBoot?: Promise<void> };
+
+export async function getEngine(): Promise<Engine> {
+  if (!g.__officeEngine) {
+    g.__officeEngine = new Engine();
+    g.__officeBoot = g.__officeEngine.syncLoop();
+  }
+  await g.__officeBoot;
+  return g.__officeEngine;
+}

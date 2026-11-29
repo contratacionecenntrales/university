@@ -1,0 +1,308 @@
+// ============================================================================
+// Dominio de la Oficina Virtual Autónoma. Tipos estrictos compartidos por
+// motor (servidor) e interfaz (cliente). Sin dependencias.
+// ============================================================================
+
+export type ZoneId = "command" | "leadgen" | "outreach" | "calling";
+
+export type AgentStatus = "working" | "idle" | "paused" | "learning" | "needs_decision";
+
+export type AgentKind =
+  | "director" | "strategist" | "researcher" | "analyst"
+  | "prospector" | "enricher" | "verifier" | "archivist"
+  | "copywriter" | "sequencer" | "messenger" | "deliverability" | "ab_tester"
+  | "caller" | "objection_handler" | "scheduler" | "closer";
+
+export type Channel = "email" | "whatsapp" | "phone";
+
+export interface IsoPosition {
+  /** Coordenadas en la rejilla isométrica (unidades de baldosa). */
+  x: number;
+  y: number;
+}
+
+export interface Zone {
+  id: ZoneId;
+  name: string;
+  color: string;
+  /** Rectángulo de la zona en la rejilla isométrica. */
+  origin: IsoPosition;
+  size: { w: number; h: number };
+}
+
+export interface AgentMetrics {
+  tasksTotal: number;
+  errorsTotal: number;
+  tokensTotal: number;
+  costUsdTotal: number;
+  /** Tareas por tick en los últimos N ticks (para sparkline). */
+  recent: number[];
+  /** Métrica principal del agente (p.ej. "leads/h", "tasa respuesta"). */
+  kpiLabel: string;
+  kpiValue: number;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  kind: AgentKind;
+  role: string;
+  zone: ZoneId;
+  position: IsoPosition;
+  avatarColor: string;
+  status: AgentStatus;
+  /** Texto corto de lo que está haciendo ahora mismo. */
+  currentTask: string | null;
+  systemPrompt: string;
+  /** Reglas base propias (además de las heredadas del Shared Brain). */
+  baseRules: string[];
+  /** Capacidad: tareas máximas por tick. */
+  capacity: number;
+  pausedReason: string | null;
+  pausedBy: "human" | "director" | "autonomy" | null;
+  metrics: AgentMetrics;
+  lastHeartbeat: string;
+  /** Tick en el que aprendió algo por última vez (estado "learning"). */
+  learningUntilTick: number;
+}
+
+export type BrainCategory = "rule" | "knowledge" | "learning" | "script";
+
+export interface SharedBrainEntry {
+  id: string;
+  category: BrainCategory;
+  title: string;
+  content: string;
+  /** 1 (baja) .. 5 (crítica). Las de mayor prioridad se inyectan primero. */
+  priority: 1 | 2 | 3 | 4 | 5;
+  /** "all" o lista de ids de agentes. */
+  scope: "all" | string[];
+  tags: string[];
+  active: boolean;
+  updatedBy: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export type LeadStage =
+  | "sourced" | "enriched" | "verified" | "qualified" | "contacted"
+  | "replied" | "meeting" | "won" | "lost" | "disqualified" | "unsubscribed";
+
+export interface LeadHistoryItem {
+  at: string;
+  agentId: string;
+  action: string;
+  detail?: string;
+}
+
+export interface Lead {
+  id: string;
+  company: string;
+  contact: string;
+  email: string | null;
+  phone: string | null;
+  sector: string;
+  city: string;
+  employees: number;
+  channel: Channel;
+  stage: LeadStage;
+  score: number;
+  source: string;
+  /** Variante A/B asignada en outreach. */
+  variantId: string | null;
+  touches: number;
+  lastTouchTick: number | null;
+  /** Lock para que dos agentes no trabajen el mismo lead a la vez. */
+  lockedBy: string | null;
+  lockUntilTick: number | null;
+  history: LeadHistoryItem[];
+  metadata: Record<string, string | number | boolean | null>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type EventType =
+  | "task" | "lead_moved" | "email_sent" | "email_bounced" | "spam_complaint" | "reply"
+  | "call" | "meeting_booked" | "learning" | "anomaly" | "decision_created" | "decision_resolved"
+  | "status_change" | "instruction" | "chat" | "error" | "cost" | "system";
+
+export interface AgentEvent {
+  id: string;
+  tick: number;
+  timestamp: string;
+  agentId: string;
+  type: EventType;
+  message: string;
+  payload?: Record<string, unknown>;
+  costUsd?: number;
+  tokens?: number;
+}
+
+export type DecisionKind = "approve" | "decide" | "pick" | "objection" | "alert";
+export type Risk = "low" | "medium" | "high" | "critical";
+
+/** Acciones que el motor sabe ejecutar al resolver una decisión. */
+export type DecisionAction =
+  | { type: "noop" }
+  | { type: "resume_agent"; agentId: string; volumePct?: number }
+  | { type: "keep_paused"; agentId: string }
+  | { type: "select_variant"; experimentId: string; variantId: string }
+  | { type: "extend_experiment"; experimentId: string }
+  | { type: "add_brain_entry"; entry: Pick<SharedBrainEntry, "category" | "title" | "content" | "priority"> & { scope?: SharedBrainEntry["scope"] } }
+  | { type: "approve_lead_offer"; leadId: string; approved: boolean }
+  | { type: "set_tick_ms"; tickMs: number }
+  | { type: "set_source_active"; sourceId: string; active: boolean }
+  | { type: "new_experiment" };
+
+export interface DecisionOption {
+  id: string;
+  label: string;
+  description: string;
+  action: DecisionAction;
+  recommended?: boolean;
+}
+
+export interface Decision {
+  id: string;
+  agentId: string;
+  kind: DecisionKind;
+  title: string;
+  context: string;
+  options: DecisionOption[];
+  risk: Risk;
+  status: "pending" | "resolved";
+  createdTick: number;
+  createdAt: string;
+  resolution: {
+    optionId: string;
+    by: "human" | "autonomy";
+    note: string;
+    at: string;
+  } | null;
+}
+
+export interface Variant {
+  id: string;
+  label: string;
+  subject: string;
+  angle: string;
+  sent: number;
+  replies: number;
+  bounces: number;
+  /** Tasa de respuesta "real" oculta, solo usada por el simulador. */
+  simTrueReplyRate: number;
+}
+
+export interface Experiment {
+  id: string;
+  name: string;
+  channel: Channel;
+  status: "running" | "decided";
+  variants: Variant[];
+  winnerId: string | null;
+  startedTick: number;
+}
+
+export interface LeadSourceInfo {
+  id: string;
+  name: string;
+  active: boolean;
+  /** Calidad 0..1 (en simulación determina rebotes; en real se estima con los datos). */
+  quality: number;
+  leads: number;
+  sent: number;
+  bounces: number;
+  openedTick: number;
+}
+
+export interface AutonomyPolicy {
+  autopilot: boolean;
+  /** Milisegundos por tick cuando el piloto automático está activo. */
+  tickMs: number;
+  /** Decisiones con riesgo <= este nivel se resuelven solas con la opción recomendada. */
+  autoResolveMaxRisk: "none" | "low" | "medium" | "high";
+  /** Ticks de gracia para que un humano decida antes de la auto-resolución. */
+  autoResolveAfterTicks: number;
+  autoPauseDegradedChannels: boolean;
+  autoRotateWinners: boolean;
+  dailySendCap: number;
+  dailyBudgetUsd: number;
+  thresholds: {
+    bounceRatePct: number;
+    spamRatePct: number;
+    replyRateDropPct: number;
+    minSampleForAB: number;
+  };
+  directorEveryTicks: number;
+}
+
+export interface Counters {
+  tick: number;
+  day: string;
+  sentToday: number;
+  costTodayUsd: number;
+  tokensToday: number;
+  costTotalUsd: number;
+}
+
+/** Estado completo persistido. */
+export interface OfficeData {
+  version: 1;
+  agents: Agent[];
+  brain: SharedBrainEntry[];
+  leads: Lead[];
+  events: AgentEvent[];
+  decisions: Decision[];
+  experiments: Experiment[];
+  sources: LeadSourceInfo[];
+  policy: AutonomyPolicy;
+  counters: Counters;
+  /** Emails/dominios dados de baja o con queja: no se vuelve a contactar. */
+  suppression: string[];
+}
+
+export interface GlobalMetrics {
+  tick: number;
+  leadsTotal: number;
+  byStage: Record<LeadStage, number>;
+  sentToday: number;
+  replyRatePct: number;
+  bounceRatePct: number;
+  spamRatePct: number;
+  meetings: number;
+  costTodayUsd: number;
+  tokensToday: number;
+  pendingDecisions: number;
+  agentsByStatus: Record<AgentStatus, number>;
+}
+
+/** Instantánea que se envía a la interfaz. */
+export interface OfficeSnapshot {
+  mode: "simulation" | "live";
+  zones: Zone[];
+  agents: Agent[];
+  decisions: Decision[];
+  experiments: Experiment[];
+  sources: LeadSourceInfo[];
+  policy: AutonomyPolicy;
+  metrics: GlobalMetrics;
+  vault: { total: number; qualified: number; inPipeline: number; suppressed: number };
+  recentEvents: AgentEvent[];
+  connectors: ConnectorStatus[];
+}
+
+export interface ConnectorStatus {
+  id: string;
+  label: string;
+  mode: "mock" | "live";
+  detail: string;
+}
+
+export const LEAD_STAGES: LeadStage[] = [
+  "sourced", "enriched", "verified", "qualified", "contacted",
+  "replied", "meeting", "won", "lost", "disqualified", "unsubscribed",
+];
+
+export const AGENT_STATUSES: AgentStatus[] = ["working", "idle", "paused", "learning", "needs_decision"];
+
+export const RISK_ORDER: Record<Risk | "none", number> = { none: 0, low: 1, medium: 2, high: 3, critical: 4 };
