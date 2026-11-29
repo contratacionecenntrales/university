@@ -56,6 +56,7 @@ export function TopBar({ snap, connected, filters, setFilters, onOpenBrain, onOp
           </select>
           <Button onClick={() => run(() => api("/api/engine", "POST", { action: "tick" }))} disabled={busy || snap.policy.autopilot} title="Ejecutar un ciclo">▶ Paso</Button>
           <Button onClick={() => run(() => api("/api/engine", "POST", { action: "tick", ticks: 25 }))} disabled={busy || snap.policy.autopilot} title="Ejecutar 25 ciclos">⏩ ×25</Button>
+          <a href="/jarvis" className="inline-flex items-center gap-1.5 rounded-lg border border-learning bg-learning/15 px-3 py-1.5 text-sm font-semibold text-learning hover:bg-learning/25">◉ Modo Jarvis</a>
           <Button onClick={onOpenAutonomy}>⚙ Autonomía</Button>
           <Button onClick={onOpenBrain}>🧠 Shared Brain</Button>
           <Button onClick={onOpenVault}>🗄 Lead Vault</Button>

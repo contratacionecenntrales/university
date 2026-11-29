@@ -53,3 +53,21 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 
 /* Scrollbars discretas */
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+
+/* ---------------- Modo Jarvis (HUD) ---------------- */
+.jv-spin { animation: jv-rot 18s linear infinite; }
+.jv-spin-rev { animation: jv-rot 26s linear infinite reverse; }
+.jv-spin-slow { animation: jv-rot 60s linear infinite; }
+.jv-spin-fast { animation: jv-rot 2.2s linear infinite; }
+.jv-spin-fast-rev { animation: jv-rot 3s linear infinite reverse; }
+.jv-breathe { animation: jv-breathe 3.2s ease-in-out infinite; }
+@keyframes jv-rot { to { transform: rotate(360deg); } }
+@keyframes jv-breathe { 50% { transform: scale(0.9); opacity: 0.7; } }
+.jv-grid {
+  background-image: linear-gradient(rgba(94, 234, 212, 0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(94, 234, 212, 0.06) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse at center, black 30%, transparent 80%);
+}
+.jv-scan { background: repeating-linear-gradient(to bottom, rgba(94, 234, 212, 0.03) 0 1px, transparent 1px 3px); }
+.jv-ticker { animation: jv-tick 60s linear infinite; }
+@keyframes jv-tick { to { transform: translateX(-50%); } }

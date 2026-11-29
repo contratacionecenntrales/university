@@ -13,6 +13,22 @@ conectan Claude y webhooks (n8n, Make, Zapier o tus propios endpoints).
 
 ---
 
+## Modo Jarvis (`/jarvis`): asistente por voz
+
+![Modo Jarvis](../docs/jarvis-hud.png)
+
+Pantalla completa con núcleo animado y HUD (rendimiento, embudo, equipo, decisiones, propuestas y
+teletipo). Pulsa **Iniciar Jarvis**: te saluda en voz alta con el estado real y queda escuchando.
+
+- **Di «Jarvis, …»** y la orden en la misma frase, o «Jarvis» a secas y la orden después. También
+  sirve la barra espaciadora o tocar el núcleo.
+- Responde **hablando** (voz en español del navegador) y con subtítulos.
+- **«Jarvis, confirmar» / «Jarvis, cancelar»** decide la última propuesta por voz.
+- **Se le puede interrumpir:** si está hablando y dices «Jarvis…», se calla y te atiende.
+- **«Jarvis, llámame Alex»** personaliza el saludo.
+- **Avisos hablados** cuando surge una anomalía o una decisión de riesgo alto.
+- Funciona en Chrome y Edge (dictado y voz); en otros navegadores, con teclado (⌨).
+
 ## Jarvis: el cerebro con el que hablas
 
 Jarvis es el agente orquestador (en el mapa, en Command) y tiene su consola en la pestaña **🤖 Jarvis**:
@@ -191,7 +207,7 @@ npm run soak           # 5 semillas × 2000 ticks informando de invariantes rota
 | Comando | Qué cubre |
 |---|---|
 | `npm test` | **71 pruebas** (+3 de Postgres si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
-| `npm run test:integration` | Compila y arranca el servidor de producción: **19 pruebas de API** (Jarvis, auth, validación, SSE, decisiones, webhooks con secreto, persistencia tras reiniciar) y **14 E2E en Chromium** (Jarvis por chat y confirmación, mapa, ficha, chat, decisiones, Shared Brain, Lead Vault, autonomía, filtros, zoom/arrastre, móvil, modo claro, cero errores de consola) |
+| `npm run test:integration` | Compila y arranca el servidor de producción: **19 pruebas de API** (Jarvis, auth, validación, SSE, decisiones, webhooks con secreto, persistencia tras reiniciar) y **14 E2E en Chromium + 9 del modo Jarvis por voz** (Jarvis por chat y confirmación, mapa, ficha, chat, decisiones, Shared Brain, Lead Vault, autonomía, filtros, zoom/arrastre, móvil, modo claro, cero errores de consola) |
 | `TEST_DATABASE_URL=postgresql://… npm run test:postgres` | Adaptador Postgres contra una base real: ida y vuelta, archivado, poda, auditoría completa de eventos, reinicio |
 
 Las **invariantes** (`tests/invariants.ts`) definen lo que nunca puede pasar, por ejemplo:
