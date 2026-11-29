@@ -1,0 +1,54 @@
+# Despliegue en VPS: app de agentes + n8n + Postgres con pgvector.
+# Si usas Supabase Cloud, elimina el servicio `db` y pon su cadena en DATABASE_URL.
+# Expón solo a través de un proxy con HTTPS (Caddy/Traefik/Nginx); no abras 5432 ni 5678 a internet.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: agency
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: agency
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/supabase_extras.sql:/docker-entrypoint-initdb.d/10-extras.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agency"]
+      interval: 10s
+      retries: 5
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://agency:${POSTGRES_PASSWORD}@db:5432/agency
+    volumes:
+      - ./config:/app/config:ro      # catálogo y políticas editables sin reconstruir
+      - quotes:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    environment:
+      N8N_HOST: ${N8N_HOST:-localhost}
+      WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://localhost:5678/}
+      GENERIC_TIMEZONE: Europe/Madrid
+      AGENCY_API_URL: http://app:8000
+      AGENCY_API_KEY: ${API_KEY}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+    volumes:
+      - n8n:/home/node/.n8n
+      - ./n8n:/workflows:ro
+    ports:
+      - "127.0.0.1:5678:5678"
+
+volumes:
+  pgdata:
+  quotes:
+  n8n:

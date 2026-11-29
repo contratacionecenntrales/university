@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Centro de mando</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#111827; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb;
+          --ok:#059669; --warn:#d97706; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0b0f17; --card:#131a26; --text:#e5e7eb; --muted:#9ca3af; --line:#253041; --accent:#60a5fa; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:16px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; }
+  h1 { font-size:18px; margin:0; } h2 { font-size:15px; margin:0 0 10px; }
+  main { padding:16px; display:grid; gap:16px; max-width:1200px; margin:0 auto; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; overflow-x:auto; }
+  .kpi .v { font-size:22px; font-weight:600; } .kpi .l { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; } td,th { text-align:left; padding:6px 8px; border-top:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; border-top:none; }
+  .muted { color:var(--muted); } .tag { font-size:11px; padding:2px 6px; border-radius:6px; border:1px solid var(--line); }
+  button { cursor:pointer; border:0; border-radius:6px; padding:6px 10px; font:inherit; }
+  .approve { background:var(--ok); color:#fff; } .reject { background:transparent; color:var(--bad); border:1px solid var(--bad); }
+  .chat { display:flex; gap:8px; } .chat input { flex:1; padding:8px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--text); font:inherit; }
+  .chat button { background:var(--accent); color:#fff; } #answer { white-space:pre-wrap; margin-top:10px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:16px; } @media (max-width:800px){ .two{ grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header><h1>Centro de mando · Jarvis</h1><span class="muted">{{ user }}</span></header>
+<main>
+  <section class="kpis">
+    <div class="card kpi"><div class="v">{{ m.pending_approvals }}</div><div class="l">Aprobaciones pendientes</div></div>
+    <div class="card kpi"><div class="v">{{ m.emails_sent_today }}</div><div class="l">Emails enviados hoy</div></div>
+    <div class="card kpi"><div class="v">{{ m.reply_rate_7d_pct }}%</div><div class="l">Tasa de respuesta (7 d)</div></div>
+    <div class="card kpi"><div class="v">{{ m.bounce_rate_7d_pct }}%</div><div class="l">Rebotes (7 d)</div></div>
+    <div class="card kpi"><div class="v">{{ "%.0f"|format(m.pipeline_open_eur) }} €</div><div class="l">Pipeline abierto</div></div>
+    <div class="card kpi"><div class="v">{{ "%.0f"|format(m.won_first_year_eur) }} €</div><div class="l">Ganado (valor 1er año)</div></div>
+    <div class="card kpi"><div class="v">{{ "%.0f"|format(m.invoices_pending_eur) }} €</div><div class="l">Pendiente de cobro</div></div>
+    <div class="card kpi"><div class="v">${{ "%.2f"|format(m.llm_spend_today_usd) }}</div><div class="l">Gasto IA hoy (quedan ${{ "%.2f"|format(m.llm_budget_left_usd) }})</div></div>
+  </section>
+
+  <section class="card">
+    <h2>Pregunta a Jarvis</h2>
+    <form class="chat" id="chat"><input name="q" placeholder="¿Qué presupuestos están atascados? ¿Qué sector convierte mejor?" required><button>Preguntar</button></form>
+    <div id="answer" class="muted"></div>
+  </section>
+
+  <section class="card">
+    <h2>Cola de aprobaciones</h2>
+    {% if approvals %}
+    <table>
+      <tr><th>#</th><th>Acción</th><th>Motivo</th><th>Detalle</th><th></th></tr>
+      {% for a in approvals %}
+      <tr>
+        <td>{{ a.id }}</td>
+        <td><span class="tag">{{ a.action }}</span><div class="muted">{{ a.entity_type }} {{ a.entity_id }}</div></td>
+        <td>{{ a.reason }}</td>
+        <td class="muted">{% for k, v in a.payload.items() %}{% if k == "texto" %}<details><summary>Ver texto</summary><div style="white-space:pre-wrap">{{ v }}</div></details>{% else %}<div><b>{{ k }}</b>: {{ v }}</div>{% endif %}{% endfor %}</td>
+        <td style="white-space:nowrap">
+          <form method="post" action="/approvals/{{ a.id }}" style="display:inline"><button class="approve" name="decision" value="approve">Aprobar</button></form>
+          <form method="post" action="/approvals/{{ a.id }}" style="display:inline"><button class="reject" name="decision" value="reject">Rechazar</button></form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="muted">Nada pendiente.</p>{% endif %}
+  </section>
+
+  <div class="two">
+    <section class="card">
+      <h2>Leads recientes</h2>
+      <table><tr><th>Empresa</th><th>Estado</th><th>Score</th></tr>
+      {% for l in leads %}<tr><td>{{ l.company }}<div class="muted">{{ l.sector or "" }} {{ l.city or "" }}</div></td><td><span class="tag">{{ l.state }}</span></td><td>{{ l.score if l.score is not none else "—" }}</td></tr>{% endfor %}
+      </table>
+      <p class="muted">Por estado: {% for k, v in m.leads_by_state.items() %}{{ k }} {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+    </section>
+    <section class="card">
+      <h2>Actividad de agentes</h2>
+      <table><tr><th>Agente</th><th>Acción</th><th>Decisión</th><th>Coste</th></tr>
+      {% for r in runs %}<tr><td>{{ r.agent }}</td><td>{{ r.action }}</td><td>{{ r.decision or "" }}</td><td class="muted">{{ "%.4f"|format(r.cost_usd) }}</td></tr>{% endfor %}
+      </table>
+    </section>
+  </div>
+</main>
+<script>
+document.getElementById('chat').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const out = document.getElementById('answer');
+  out.textContent = 'Pensando…';
+  try {
+    const r = await fetch('/jarvis/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: e.target.q.value }) });
+    out.textContent = (await r.json()).answer;
+  } catch (err) { out.textContent = 'Error: ' + err; }
+});
+</script>
+</body>
+</html>

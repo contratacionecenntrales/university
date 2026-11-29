@@ -1,0 +1,38 @@
+# Motor de políticas: qué puede hacer el sistema solo y qué requiere aprobación humana.
+# Fase actual del despliegue (1-4). Cada regla se activa a partir de `autonomous_from_phase`.
+# Si la fase actual es menor -> REQUIRE_APPROVAL. Los `deny_if` bloquean SIEMPRE.
+
+phase: 1
+
+limits:
+  emails_per_mailbox_per_day: 40
+  lead_contact_cooldown_days: 7
+  max_followups_per_lead: 2
+  llm_daily_budget_usd: 15
+  bounce_rate_pause_pct: 3       # si los rebotes superan este %, se pausa el outbound
+  experiment_batch_size: 50
+
+actions:
+  send_first_email:
+    autonomous_from_phase: 2
+  send_followup:
+    autonomous_from_phase: 2
+  reply_to_lead:
+    autonomous_from_phase: 3
+    require_approval_if_intent: [pricing_question, complaint, legal, other]
+  send_quote:
+    autonomous_from_phase: 2
+    auto_max_first_year_eur: 1500   # por encima siempre aprobación
+    auto_max_discount_pct: 5
+  issue_invoice:
+    autonomous_from_phase: 2        # solo si coincide con el presupuesto aceptado
+  refund:
+    autonomous_from_phase: 99       # nunca autónomo
+  activate_virtual_office:
+    autonomous_from_phase: 99       # KYC revisado por humano
+  promote_prompt:
+    autonomous_from_phase: 99       # Jarvis propone, el humano decide
+  start_experiment:
+    autonomous_from_phase: 3
+  bulk_send:
+    autonomous_from_phase: 99

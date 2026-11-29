@@ -1,0 +1,54 @@
+{
+  "name": "Jarvis — ciclos programados",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [ { "field": "cronExpression", "expression": "*/20 9-19 * * 1-5" } ] }
+      },
+      "name": "Cada 20 min (L-V 9-19h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENCY_API_URL }}/api/jarvis/tick",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "X-API-Key", "value": "={{ $env.AGENCY_API_KEY }}" } ] },
+        "options": { "timeout": 600000 }
+      },
+      "name": "Jarvis tick",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 0]
+    },
+    {
+      "parameters": {
+        "rule": { "interval": [ { "field": "cronExpression", "expression": "15 23 * * *" } ] }
+      },
+      "name": "Cada noche 23:15",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENCY_API_URL }}/api/jarvis/daily-review",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "X-API-Key", "value": "={{ $env.AGENCY_API_KEY }}" } ] },
+        "options": { "timeout": 900000 }
+      },
+      "name": "Revisión diaria",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 220]
+    }
+  ],
+  "connections": {
+    "Cada 20 min (L-V 9-19h)": { "main": [ [ { "node": "Jarvis tick", "type": "main", "index": 0 } ] ] },
+    "Cada noche 23:15": { "main": [ [ { "node": "Revisión diaria", "type": "main", "index": 0 } ] ] }
+  },
+  "settings": { "timezone": "Europe/Madrid" }
+}

@@ -1,0 +1,170 @@
+# Catálogo de servicios — FUENTE ÚNICA DE PRECIOS.
+# El agente comercial NUNCA inventa precios: solo elige SKUs y cantidades de aquí.
+# Importes en EUR, sin IVA. `cost` = coste interno estimado (para calcular margen).
+# billing: one_off | monthly | hourly | per_unit
+# Precios de ejemplo para mercado España B2B: AJÚSTALOS a tu tarifa real.
+
+currency: EUR
+vat_pct: 21
+min_margin_pct: 40          # por debajo -> el presupuesto se bloquea
+max_discount_pct: 20        # descuento absoluto máximo (incluso con aprobación humana)
+
+items:
+  # ---------------- Automatizaciones / IA ----------------
+  - sku: AUT-AUDIT
+    line: automatizaciones
+    name: Auditoría de procesos y mapa de automatización
+    billing: one_off
+    price: 490
+    cost: 150
+  - sku: AUT-FLOW-S
+    line: automatizaciones
+    name: Automatización estándar (1 flujo, hasta 3 integraciones)
+    billing: one_off
+    price: 900
+    cost: 300
+  - sku: AUT-FLOW-L
+    line: automatizaciones
+    name: Automatización avanzada / agente IA a medida
+    billing: one_off
+    price: 2500
+    cost: 900
+  - sku: AUT-CHATBOT
+    line: automatizaciones
+    name: Chatbot IA (web o WhatsApp) — implantación
+    billing: one_off
+    price: 1500
+    cost: 500
+  - sku: AUT-CHATBOT-M
+    line: automatizaciones
+    name: Chatbot IA — mantenimiento y consumo
+    billing: monthly
+    price: 150
+    cost: 60
+  - sku: AUT-MAINT
+    line: automatizaciones
+    name: Mantenimiento de automatizaciones
+    billing: monthly
+    price: 190
+    cost: 60
+
+  # ---------------- Agentes de voz ----------------
+  - sku: VOZ-SETUP
+    line: voz
+    name: Recepcionista IA por voz — implantación
+    billing: one_off
+    price: 1900
+    cost: 650
+  - sku: VOZ-M
+    line: voz
+    name: Recepcionista IA — cuota mensual (incluye 500 min)
+    billing: monthly
+    price: 290
+    cost: 120
+  - sku: VOZ-MIN
+    line: voz
+    name: Minutos adicionales de voz
+    billing: per_unit
+    price: 0.15
+    cost: 0.07
+
+  # ---------------- Webs / CRM ----------------
+  - sku: WEB-LANDING
+    line: web_crm
+    name: Landing page de conversión
+    billing: one_off
+    price: 900
+    cost: 300
+  - sku: WEB-CORP
+    line: web_crm
+    name: Web corporativa (hasta 8 secciones)
+    billing: one_off
+    price: 2400
+    cost: 900
+  - sku: WEB-ECOM
+    line: web_crm
+    name: Tienda online
+    billing: one_off
+    price: 4500
+    cost: 1800
+  - sku: CRM-SETUP
+    line: web_crm
+    name: Implantación de CRM y migración de datos
+    billing: one_off
+    price: 1800
+    cost: 650
+  - sku: WEB-HOST-M
+    line: web_crm
+    name: Hosting, seguridad y soporte web
+    billing: monthly
+    price: 49
+    cost: 15
+
+  # ---------------- Marketing / auditorías ----------------
+  - sku: MKT-AUDIT
+    line: marketing
+    name: Auditoría digital (web, SEO, reputación)
+    billing: one_off
+    price: 350
+    cost: 100
+  - sku: MKT-SEO-AUDIT
+    line: marketing
+    name: Auditoría SEO técnica
+    billing: one_off
+    price: 450
+    cost: 140
+  - sku: MKT-SEO-M
+    line: marketing
+    name: SEO mensual
+    billing: monthly
+    price: 600
+    cost: 300
+  - sku: MKT-ADS-M
+    line: marketing
+    name: Gestión de campañas Ads (sin inversión)
+    billing: monthly
+    price: 450
+    cost: 200
+
+  # ---------------- Oficinas virtuales ----------------
+  # Requieren identificación del cliente (KYC, Ley 10/2010 de prevención de blanqueo)
+  - sku: OV-DOMI
+    line: oficina_virtual
+    name: Domiciliación social y fiscal
+    billing: monthly
+    price: 39
+    cost: 10
+    requires_kyc: true
+    min_qty: 12            # permanencia mínima 12 meses
+  - sku: OV-CORREO
+    line: oficina_virtual
+    name: Domiciliación + gestión y escaneo de correo
+    billing: monthly
+    price: 59
+    cost: 18
+    requires_kyc: true
+    min_qty: 12
+  - sku: OV-PLUS
+    line: oficina_virtual
+    name: Oficina virtual completa (domicilio, correo y atención de llamadas)
+    billing: monthly
+    price: 99
+    cost: 35
+    requires_kyc: true
+    min_qty: 12
+  - sku: OV-SALA
+    line: oficina_virtual
+    name: Sala de reuniones
+    billing: hourly
+    price: 25
+    cost: 8
+
+packs:
+  - code: PACK-ARRANQUE
+    name: Pack Arranque Digital
+    skus: [WEB-LANDING, OV-CORREO, AUT-CHATBOT]
+    discount_pct: 10
+  - code: PACK-ATENCION
+    name: Pack Atención 24/7
+    skus: [VOZ-SETUP, AUT-CHATBOT]
+    discount_pct: 8
