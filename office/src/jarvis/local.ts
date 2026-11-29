@@ -16,7 +16,7 @@ const RISK_ES: Record<string, string> = { low: "bajo", medium: "medio", high: "a
 const STAGE_ES: Record<string, string> = { sourced: "captados", enriched: "enriquecidos", verified: "verificados", qualified: "cualificados",
   contacted: "contactados", replied: "respondieron", meeting: "con reunión", won: "ganados", lost: "perdidos", disqualified: "descartados", unsubscribed: "bajas" };
 
-const HELP = "Puedo, por ejemplo: «¿cómo vamos?», «¿qué decisiones hay?», «aprueba las de bajo riesgo», «pausa el email», " +
+const HELP = "Puedo, por ejemplo: «¿cómo vamos?», «¿cuánto facturamos?», «¿cuál es mi cuello de botella?», «¿qué decisiones hay?», «aprueba las de bajo riesgo», «pausa el email», " +
   "«reanuda el agente de voz», «¿qué hace el copywriter?», «lanza 50 ciclos», «activa el piloto automático», «busca clínicas en Madrid», " +
   "«¿cómo va el test A/B?», «recuerda: no contactar academias los viernes» o «sube la cuota diaria a 400» (te lo propongo para confirmar).";
 
@@ -57,6 +57,24 @@ export async function interpret(engine: Engine, raw: string, ctx: ToolContext): 
     if (r.propuesta) return `Incluye decisiones de riesgo medio, así que te las dejo propuestas para que las confirmes. Las de riesgo alto o crítico siempre las decides tú.`;
     if (!r.resueltas) return "No hay decisiones de riesgo bajo pendientes. " + (await pendingSummary(ctx));
     return `He resuelto ${r.resueltas} decisiones de riesgo bajo con la opción recomendada: ${r.titulos!.slice(0, 4).join("; ")}${r.titulos!.length > 4 ? "…" : ""}. ` + (await pendingSummary(ctx, true));
+  }
+
+  // negocio (modelo de dinero)
+  if (/(cuello de botella|que mejoro|que deberia mejorar|como crezco|como crecer|como gano mas|como vendo mas|que hago para (crecer|vender)|consejo|restriccion)/.test(t)) {
+    const b = await run<{ constraint: string; title: string; metric: string; advice: string[] }>("cuello_de_botella", {}, ctx);
+    if (b.constraint === "datos") return `${b.title}. ${b.advice[0]}`;
+    return `Tu cuello de botella ahora mismo: ${b.title.toLowerCase()} (${b.metric}). Arregla solo eso antes de tocar nada más. ` +
+      `Primero: ${b.advice[0]} Después: ${b.advice[1] ?? ""}`;
+  }
+  if (/(factur|cuanto (ganamos|gano|llevamos|ingresamos|cobramos)|ingres|mrr|\bcaja\b|dinero|economia|numeros del negocio|\bcac\b|\bltv\b|ltgp|rentab|beneficio)/.test(t)) {
+    const e = await run<{ clients: number; cashEur: number; mrrEur: number; ltgpPerClientEur: number; cacEur: number; ltgpToCac: number; paybackMonths: number;
+      palancas: { upsells: number; downsells: number; referidos: number; reactivados: number; asistenciaPct: number | null } }>("economia_negocio", {}, ctx);
+    if (!e.clients) return "Aún no hay clientes cerrados: deja trabajar al equipo unos ciclos y te doy las cuentas.";
+    const eur = (n: number) => `${Math.round(n).toLocaleString("es-ES")} €`;
+    const verdict = e.ltgpToCac >= 3 ? "por encima de 3 a 1: puedes meter más volumen con tranquilidad" : e.ltgpToCac >= 1 ? "por debajo de 3 a 1: ojo, mejora oferta o conversión antes de escalar" : "por debajo de 1: cada cliente cuesta más de lo que deja, para y arregla la oferta";
+    return `${e.clients} clientes, ${eur(e.cashEur)} cobrados y ${eur(e.mrrEur)} de MRR. Cada cliente deja ${eur(e.ltgpPerClientEur)} de beneficio bruto y cuesta ${eur(e.cacEur)} conseguirlo: ` +
+      `ratio ${e.ltgpToCac} a 1, ${verdict}. Palancas: ${e.palancas.upsells} upsells, ${e.palancas.downsells} downsells, ${e.palancas.referidos} referidos y ${e.palancas.reactivados} reactivaciones` +
+      (e.palancas.asistenciaPct !== null ? `; asistencia a reuniones del ${e.palancas.asistenciaPct}%.` : ".");
   }
 
   // decisiones pendientes

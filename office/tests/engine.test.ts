@@ -78,6 +78,8 @@ describe("Entregabilidad + Autonomy Engine", () => {
     await e.store.mutate((d) => {
       d.sources = d.sources.map((s) => ({ ...s, active: false }));
       d.sources.push({ id: "lista-comprada-2019", name: "Lista comprada 2019", active: true, quality: 0.05, leads: 0, sent: 0, bounces: 0, openedTick: 0 });
+      // Sin Investigador: que no abra otras fuentes (algunas también malas) y el escenario sea determinista
+      d.agents.find((a) => a.id === "researcher")!.pausedBy = "human";
     });
     await e.runTicks(200);
     const d = await read(e);

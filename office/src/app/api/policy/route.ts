@@ -18,12 +18,18 @@ const Patch = z.object({
   directorEveryTicks: z.number().int().min(1).max(1000).optional(),
   maxActiveLeads: z.number().int().min(100).max(1_000_000).optional(),
   simTicksPerDay: z.number().int().min(10).max(100000).optional(),
+  economics: z.object({
+    usdToEur: z.number().min(0.01).max(10).optional(),
+    fixedCostPerDayEur: z.number().min(0).max(100000).optional(),
+    expectedLifetimeMonths: z.number().min(1).max(240).optional(),
+  }).optional(),
   timing: z.object({
     followupAfterHours: z.number().min(1).max(24 * 60).optional(),
     callRetryAfterHours: z.number().min(1).max(24 * 60).optional(),
     closeAfterMeetingHours: z.number().min(1).max(24 * 60).optional(),
     leadFetchEveryMinutes: z.number().min(1).max(24 * 60).optional(),
     directorSummaryEveryHours: z.number().min(1).max(24 * 30).optional(),
+    reactivateAfterDays: z.number().min(1).max(3650).optional(),
   }).optional(),
   thresholds: z.object({
     bounceRatePct: z.number().min(0).max(100).optional(),

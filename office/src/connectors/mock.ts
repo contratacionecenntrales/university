@@ -97,9 +97,9 @@ export class MockVoice implements VoiceConnector {
   async call(_lead: Parameters<VoiceConnector["call"]>[0], _script: string, ctx: Parameters<VoiceConnector["call"]>[2]): Promise<CallResult> {
     const r = ctx.rng;
     const roll = r.next();
-    const interestedP = Math.min(0.45, 0.22 * ctx.sectorAffinity);
-    const outcome = roll < 0.35 ? "no_answer" : roll < 0.35 + interestedP ? "interested"
-      : roll < 0.35 + interestedP + 0.22 ? "objection" : roll < 0.97 ? "not_interested" : "do_not_call";
+    const interestedP = Math.min(0.3, 0.13 * ctx.sectorAffinity);
+    const outcome = roll < 0.4 ? "no_answer" : roll < 0.4 + interestedP ? "interested"
+      : roll < 0.4 + interestedP + 0.18 ? "objection" : roll < 0.97 ? "not_interested" : "do_not_call";
     return {
       outcome, objection: outcome === "objection" ? r.pick(OBJECTIONS) : undefined,
       durationSec: outcome === "no_answer" ? 0 : r.int(40, 420), tokens: 0, costUsd: outcome === "no_answer" ? 0.01 : 0.09,

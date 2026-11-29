@@ -5,6 +5,7 @@ import type { Decision, DecisionAction, OfficeData } from "@/domain/types";
 import { uid } from "@/lib/sim";
 
 import { resumeAgent } from "./context";
+import { closeDeal } from "./money";
 
 export class DecisionError extends Error {}
 
@@ -89,6 +90,7 @@ function execute(d: OfficeData, action: DecisionAction, dec: Decision, now: stri
       const lead = d.leads.find((l) => l.id === action.leadId);
       if (!lead) return;
       if (action.approved) {
+        closeDeal(d, lead, now, { discountPct: 10 });
         lead.stage = "won";
         lead.metadata.crmPending = "won"; // el motor lo notifica al CRM tras resolver
         lead.history.push({ at: now, agentId: "closer", action: "meeting → won", detail: "descuento aprobado por humano" });
@@ -106,6 +108,11 @@ function execute(d: OfficeData, action: DecisionAction, dec: Decision, now: stri
     case "set_source_active": {
       const s = d.sources.find((x) => x.id === action.sourceId);
       if (s) s.active = action.active;
+      return;
+    }
+    case "set_capacity": {
+      const a = d.agents.find((x) => x.id === action.agentId);
+      if (a) a.capacity = Math.max(1, Math.min(20, action.capacity));
       return;
     }
     case "new_experiment": {

@@ -39,6 +39,8 @@ describe("motor y estado", () => {
     expect(st.zones.map((z) => z.id)).toEqual(["command", "leadgen", "outreach", "calling"]);
     expect(st.mode).toBe("simulation");
     expect(st.connectors.every((c) => c.mode === "mock")).toBe(true);
+    expect(st.economics.unit).toMatchObject({ clients: 0, mrrEur: 0 });
+    expect(st.economics.bottleneck.constraint).toBe("datos");
   });
   it("ticks: válidos avanzan, inválidos dan 400", async () => {
     expect((await s.api("/api/engine", { method: "POST", json: { action: "tick", ticks: 120 } })).status).toBe(200);

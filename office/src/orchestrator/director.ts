@@ -6,6 +6,9 @@ import { contextFor } from "@/brain/shared-brain";
 import { buildAgents } from "@/domain/catalog";
 
 import { agent, charge, cooldown, createDecision, emit, fail, waited, type TickCtx } from "./context";
+import { findBottleneck, type Constraint } from "./economics";
+
+const CONSTRAINTS: Constraint[] = ["volumen", "respuesta", "agendado", "asistencia", "cierre", "datos"];
 
 /** Tasa de respuesta en una ventana de ticks [from, to). */
 export function replyRate(ctx: Pick<TickCtx, "d">, from: number, to: number): { sent: number; replies: number; rate: number } {
@@ -114,7 +117,33 @@ export async function runDirector(ctx: TickCtx): Promise<void> {
     me.learningUntilTick = ctx.tick + 2;
   }
 
-  // 6) Resumen con LLM: cada 10 ciclos en simulación; cada N horas en modo real (coste acotado)
+  // 6) Cuello de botella (teoría de restricciones): se registra en el Shared Brain cuando cambia
+  const bn = findBottleneck(ctx.d);
+  if (bn.constraint !== "datos" && ctx.d.counters.cooldowns["bottleneck-last"] !== CONSTRAINTS.indexOf(bn.constraint)) {
+    ctx.d.counters.cooldowns["bottleneck-last"] = CONSTRAINTS.indexOf(bn.constraint);
+    upsertByTitle(ctx.d, { category: "learning", priority: 5, title: "Cuello de botella actual", tags: ["director", "negocio", bn.constraint],
+      content: `${bn.title} (${bn.metric}). Prioridad: ${bn.advice[0]}` }, id, ctx.now);
+    emit(ctx, { agentId: id, type: "learning", message: `Cuello de botella: ${bn.title} — ${bn.metric}` });
+    me.learningUntilTick = ctx.tick + 2;
+  }
+
+  // 7) Speed to lead: si el equipo tarda en atender a quien responde, se avisa (enfriamiento largo)
+  const m = ctx.d.counters.money;
+  const avg = m.speedCount >= 10 ? m.speedSum / m.speedCount : 0;
+  const slow = ctx.mode === "simulation" ? avg > 6 : avg > 60; // ticks / minutos
+  if (slow && cooldown(ctx, "speed-to-lead", 200)) {
+    createDecision(ctx, {
+      agentId: id, kind: "decide", risk: "low", dedupeKey: "speed-to-lead",
+      title: `Tardamos en atender a quien responde (${avg.toFixed(1)} ${ctx.mode === "simulation" ? "ciclos" : "min"} de media)`,
+      context: "Cada minuto que pasa tras una respuesta baja la probabilidad de agendar. Más capacidad para la llamada de respuesta = más reuniones.",
+      options: [
+        { id: "more", label: "Duplicar capacidad de llamadas", description: "El agente de voz atiende el doble por ciclo", recommended: true, action: { type: "set_capacity", agentId: "caller", capacity: Math.max(4, agent(ctx, "caller").capacity * 2) } },
+        { id: "ok", label: "Mantener", description: "Sin cambios", action: { type: "noop" } },
+      ],
+    });
+  }
+
+  // 8) Resumen con LLM: cada 10 ciclos en simulación; cada N horas en modo real (coste acotado)
   const summaryDue = ctx.mode === "simulation"
     ? (ctx.tick / p.directorEveryTicks) % 10 === 0
     : waited(ctx, { tick: null, at: ctx.d.counters.lastSummaryAt }, 0, p.timing.directorSummaryEveryHours);

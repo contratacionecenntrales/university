@@ -6,6 +6,8 @@ import {
 
 import { channelHealth } from "@/agents/behaviors";
 
+import { economics } from "./economics";
+
 export function globalMetrics(d: Readonly<OfficeData>): GlobalMetrics {
   const byStage = Object.fromEntries(LEAD_STAGES.map((s) => [s, 0])) as Record<LeadStage, number>;
   for (const l of d.leads) byStage[l.stage]++;
@@ -58,6 +60,7 @@ export function buildSnapshot(d: Readonly<OfficeData>, mode: "simulation" | "liv
     // Para el feed: los movimientos de etapa se consultan en el Lead Vault, aquí solo hechos relevantes
     recentEvents: d.events.filter((e) => e.type !== "lead_moved").slice(-60),
     connectors,
+    economics: economics(d, mode),
     jarvis: {
       mode: llmMode,
       messages: d.jarvis.messages.slice(-40),

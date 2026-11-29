@@ -8,6 +8,7 @@ import { useOffice } from "@/hooks/useOffice";
 import { AgentPanel } from "./AgentPanel";
 import { AutonomyModal } from "./AutonomyModal";
 import { BrainModal } from "./BrainModal";
+import { BusinessModal } from "./BusinessModal";
 import { DecisionTray } from "./DecisionTray";
 import { JarvisPanel } from "./JarvisPanel";
 import { OfficeMap, type MapFilters } from "./OfficeMap";
@@ -23,7 +24,7 @@ const EVENT_ICON: Partial<Record<AgentEvent["type"], string>> = {
 export function OfficeApp() {
   const { snap, connected } = useOffice();
   const [selected, setSelected] = useState<string | null>(null);
-  const [modal, setModal] = useState<"brain" | "vault" | "autonomy" | null>(null);
+  const [modal, setModal] = useState<"brain" | "vault" | "autonomy" | "business" | null>(null);
   const [filters, setFilters] = useState<MapFilters>({ zone: "all", status: "all" });
   const [side, setSide] = useState<"jarvis" | "activity">("jarvis");
   const names = useMemo(() => new Map(snap?.agents.map((a) => [a.id, a.name]) ?? []), [snap?.agents]);
@@ -36,7 +37,7 @@ export function OfficeApp() {
   return (
     <div className="min-h-dvh">
       <TopBar snap={snap} connected={connected} filters={filters} setFilters={setFilters}
-        onOpenBrain={() => setModal("brain")} onOpenVault={() => setModal("vault")} onOpenAutonomy={() => setModal("autonomy")} />
+        onOpenBrain={() => setModal("brain")} onOpenVault={() => setModal("vault")} onOpenAutonomy={() => setModal("autonomy")} onOpenBusiness={() => setModal("business")} />
 
       <main className="mx-auto grid max-w-[1600px] gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_400px]">
         <section className="rounded-2xl border border-line bg-panel p-2">
@@ -91,6 +92,7 @@ export function OfficeApp() {
       <BrainModal open={modal === "brain"} onClose={() => setModal(null)} agents={snap.agents} version={snap.metrics.tick} />
       <VaultModal open={modal === "vault"} onClose={() => setModal(null)} snap={snap} />
       <AutonomyModal open={modal === "autonomy"} onClose={() => setModal(null)} snap={snap} />
+      <BusinessModal open={modal === "business"} onClose={() => setModal(null)} snap={snap} />
     </div>
   );
 }

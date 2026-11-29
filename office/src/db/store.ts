@@ -10,6 +10,10 @@ const DEFAULT_SOURCES: OfficeData["sources"] = [
   { id: "inbound-web", name: "Formularios inbound", active: true, quality: 1, leads: 0, sent: 0, bounces: 0, openedTick: 0 },
 ];
 
+export function emptyMoney(): OfficeData["counters"]["money"] {
+  return { clients: 0, cash: 0, mrr: 0, mrrCost: 0, setupGross: 0, ltgp: 0, upsells: 0, downsells: 0, referrals: 0, reactivated: 0, reminders: 0, noShows: 0, speedSum: 0, speedCount: 0 };
+}
+
 export function createInitialData(now = new Date().toISOString()): OfficeData {
   return {
     version: 1,
@@ -24,6 +28,7 @@ export function createInitialData(now = new Date().toISOString()): OfficeData {
     counters: {
       tick: 0, day: "sim-0", sentToday: 0, costTodayUsd: 0, tokensToday: 0, costTotalUsd: 0,
       healthResetTick: 0, cooldowns: {}, lastLeadFetchAt: null, lastSummaryAt: null, archived: {},
+      funnel: {}, money: emptyMoney(),
     },
     suppression: [],
     jarvis: { messages: [], proposals: [] },
@@ -39,10 +44,13 @@ export function migrate(raw: Partial<OfficeData>, now = new Date().toISOString()
   const d = { ...base, ...raw } as OfficeData;
   d.version = 1;
   d.policy = { ...base.policy, ...(raw.policy ?? {}), thresholds: { ...base.policy.thresholds, ...(raw.policy?.thresholds ?? {}) },
-    timing: { ...base.policy.timing, ...(raw.policy?.timing ?? {}) } };
+    timing: { ...base.policy.timing, ...(raw.policy?.timing ?? {}) },
+    economics: { ...base.policy.economics, ...(raw.policy?.economics ?? {}) } };
   d.counters = { ...base.counters, ...(raw.counters ?? {}) };
   d.counters.cooldowns ??= {};
   d.counters.archived ??= {};
+  d.counters.funnel ??= {};
+  d.counters.money = { ...emptyMoney(), ...(raw.counters?.money ?? {}) };
   d.sources = raw.sources?.length ? raw.sources : base.sources;
   d.leads = (raw.leads ?? []).map((l) => ({ ...l, lastTouchAt: l.lastTouchAt ?? null, metadata: l.metadata ?? {}, history: l.history ?? [] }));
   d.events = raw.events ?? [];

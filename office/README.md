@@ -13,6 +13,34 @@ conectan Claude y webhooks (n8n, Make, Zapier o tus propios endpoints).
 
 ---
 
+## 💰 Negocio: modelo de dinero (marcos de Hormozi)
+
+![Negocio](../docs/negocio.png)
+
+El sistema no solo mide actividad, mide **dinero**:
+
+- **Escalera de ofertas** (`src/domain/offers.ts`): auditoría gratuita → oferta principal con cuota
+  mensual y garantía → **downsell** para quien no llega al precio → **upsell** tras el cierre.
+- **Las cuentas:**
+  - clientes, caja cobrada y MRR;
+  - **LTGP** por cliente (beneficio bruto de toda su vida) y **CAC** (coste de conseguirlo:
+    IA + conectores + costes fijos);
+  - **LTGP:CAC**, con objetivo de 3:1 o más;
+  - meses de recuperación del CAC y caja de 30 días frente al CAC.
+- **Cuello de botella:** compara cada etapa del embudo (respuesta, agendado, asistencia, cierre)
+  con su referencia, señala UNA restricción y dice qué hacer. Si todo convierte bien, el límite es
+  el volumen. El Director lo registra en el Shared Brain cuando cambia.
+- **Palancas en los agentes:**
+  - **velocidad de respuesta:** primero se llama a quien acaba de responder;
+  - **recordatorios** antes de cada reunión (suben la asistencia);
+  - **reagendar** una vez a quien no se presenta;
+  - **downsell** ante la objeción de precio;
+  - **upsell** tras el cierre;
+  - **referidos** de cada cliente ganado;
+  - **reactivación de la base de datos:** un único mensaje a los leads perdidos "en blando",
+    nunca a quien dijo que no ni a quien pidió la baja.
+- Jarvis responde a «¿cuánto facturamos?» y «¿cuál es mi cuello de botella?».
+
 ## Modo Jarvis (`/jarvis`): asistente por voz
 
 ![Modo Jarvis](../docs/jarvis-hud.png)
@@ -206,7 +234,7 @@ npm run soak           # 5 semillas × 2000 ticks informando de invariantes rota
 
 | Comando | Qué cubre |
 |---|---|
-| `npm test` | **71 pruebas** (+3 de Postgres si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
+| `npm test` | **88 pruebas** (incluidas 17 del modelo de dinero) (+3 de Postgres si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
 | `npm run test:integration` | Compila y arranca el servidor de producción: **19 pruebas de API** (Jarvis, auth, validación, SSE, decisiones, webhooks con secreto, persistencia tras reiniciar) y **14 E2E en Chromium + 9 del modo Jarvis por voz** (Jarvis por chat y confirmación, mapa, ficha, chat, decisiones, Shared Brain, Lead Vault, autonomía, filtros, zoom/arrastre, móvil, modo claro, cero errores de consola) |
 | `TEST_DATABASE_URL=postgresql://… npm run test:postgres` | Adaptador Postgres contra una base real: ida y vuelta, archivado, poda, auditoría completa de eventos, reinicio |
 

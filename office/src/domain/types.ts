@@ -95,6 +95,20 @@ export interface LeadHistoryItem {
   detail?: string;
 }
 
+/** Acuerdo cerrado con un cliente (modelo de dinero). Importes en EUR sin IVA. */
+export interface Deal {
+  offerId: string;
+  offerName: string;
+  setup: number;
+  monthly: number;
+  /** Coste directo de entregar (para el margen bruto). */
+  setupCost: number;
+  monthlyCost: number;
+  upsells: string[];
+  wonTick: number;
+  wonAt: string;
+}
+
 export interface Lead {
   id: string;
   company: string;
@@ -119,6 +133,8 @@ export interface Lead {
   lockUntilTick: number | null;
   history: LeadHistoryItem[];
   metadata: Record<string, string | number | boolean | null>;
+  /** Solo en ganados: qué compró y por cuánto. */
+  deal?: Deal | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -154,7 +170,8 @@ export type DecisionAction =
   | { type: "approve_lead_offer"; leadId: string; approved: boolean }
   | { type: "set_tick_ms"; tickMs: number }
   | { type: "set_source_active"; sourceId: string; active: boolean }
-  | { type: "new_experiment" };
+  | { type: "new_experiment" }
+  | { type: "set_capacity"; agentId: string; capacity: number };
 
 export interface DecisionOption {
   id: string;
@@ -249,13 +266,49 @@ export interface AutonomyPolicy {
     closeAfterMeetingHours: number;
     leadFetchEveryMinutes: number;
     directorSummaryEveryHours: number;
+    /** Reactivación de la base de datos: días tras una pérdida "blanda". */
+    reactivateAfterDays: number;
+  };
+  /** Economía: tipo de cambio y costes fijos para calcular el CAC real. */
+  economics: {
+    usdToEur: number;
+    /** Herramientas, dominio, servidor, etc. por día. */
+    fixedCostPerDayEur: number;
+    /** Meses que se espera que dure un cliente (para el LTGP). */
+    expectedLifetimeMonths: number;
   };
 }
 
+export type FunnelStep = "qualified" | "contacted" | "replied" | "meeting" | "showed" | "won";
+
+export interface MoneyCounters {
+  clients: number;
+  /** Caja cobrada: alta + primera cuota de cada cliente (y upsells). */
+  cash: number;
+  /** Ingreso recurrente mensual de los clientes activos. */
+  mrr: number;
+  /** Coste mensual de entregar a esos clientes. */
+  mrrCost: number;
+  /** Beneficio bruto de las altas (alta + upsells - costes de implantación). */
+  setupGross: number;
+  /** Beneficio bruto esperado de toda la vida de los clientes. */
+  ltgp: number;
+  upsells: number;
+  downsells: number;
+  referrals: number;
+  reactivated: number;
+  reminders: number;
+  noShows: number;
+  /** Suma de ticks / minutos entre la respuesta del lead y la primera acción (speed to lead). */
+  speedSum: number;
+  speedCount: number;
+}
+
 /** Cambio parcial de política (los objetos anidados también admiten parciales). */
-export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing">> & {
+export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics">> & {
   thresholds?: Partial<AutonomyPolicy["thresholds"]>;
   timing?: Partial<AutonomyPolicy["timing"]>;
+  economics?: Partial<AutonomyPolicy["economics"]>;
 };
 
 export interface Counters {
@@ -270,6 +323,10 @@ export interface Counters {
   lastSummaryAt: string | null;
   /** Leads cerrados que se archivaron fuera de la memoria activa, por etapa final. */
   archived: Partial<Record<LeadStage, number>>;
+  /** Cuántos leads han llegado a cada hito del embudo (no se pierde al archivar). */
+  funnel: Partial<Record<FunnelStep, number>>;
+  /** Dinero acumulado (no se pierde al archivar). */
+  money: MoneyCounters;
   sentToday: number;
   costTodayUsd: number;
   tokensToday: number;
@@ -356,6 +413,7 @@ export interface OfficeSnapshot {
   recentEvents: AgentEvent[];
   connectors: ConnectorStatus[];
   jarvis: { mode: "mock" | "live"; messages: JarvisMessage[]; proposals: JarvisProposal[] };
+  economics: import("@/orchestrator/economics").Economics;
 }
 
 export interface ConnectorStatus {

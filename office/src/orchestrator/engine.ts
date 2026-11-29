@@ -9,7 +9,7 @@ import type { AutonomyPolicy, Lead, OfficeSnapshot, PolicyPatch } from "@/domain
 import { createRng, type Rng, uid } from "@/lib/sim";
 
 import { applyCallOutcome, registerReply } from "@/agents/behaviors";
-import { pauseAgent, resumeAgent, type TickCtx } from "./context";
+import { countFunnel, pauseAgent, resumeAgent, type TickCtx } from "./context";
 import { resolveDecision } from "./decisions";
 import { buildSnapshot } from "./snapshot";
 import { runTick } from "./tick";
@@ -97,7 +97,8 @@ export class Engine {
     const p = await this.store.mutate((d) => {
       const t = { ...d.policy.thresholds, ...(patch.thresholds ?? {}) };
       const timing = { ...d.policy.timing, ...(patch.timing ?? {}) };
-      d.policy = { ...d.policy, ...patch, thresholds: t, timing };
+      const economics = { ...d.policy.economics, ...(patch.economics ?? {}) };
+      d.policy = { ...d.policy, ...patch, thresholds: t, timing, economics };
       d.policy.tickMs = Math.min(60_000, Math.max(250, d.policy.tickMs));
       d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: new Date().toISOString(), agentId: "director", type: "system",
         message: `Política actualizada: ${Object.keys(patch).join(", ")}` });
@@ -212,7 +213,7 @@ export class Engine {
   }
 
   /** Desenlaces reales que llegan por webhook (respuesta, rebote, queja, llamada). */
-  async externalEvent(e: { type: "reply" | "bounce" | "spam" | "unsubscribe" | "call"; leadId?: string; email?: string; positive?: boolean; outcome?: string; objection?: string }) {
+  async externalEvent(e: { type: "reply" | "bounce" | "spam" | "unsubscribe" | "call" | "meeting"; leadId?: string; email?: string; positive?: boolean; outcome?: string; objection?: string; showed?: boolean }) {
     await this.store.mutate((d) => {
       const lead = d.leads.find((l) => (e.leadId && l.id === e.leadId) || (e.email && l.email?.toLowerCase() === e.email.toLowerCase()));
       if (!lead) throw new Error("Lead no encontrado");
@@ -224,6 +225,11 @@ export class Engine {
       else if (e.type === "spam") { sup(lead.email); move("unsubscribed", "queja de spam (webhook)"); d.events.push({ id: uid("ev"), tick: ctx.tick, timestamp: ctx.now, agentId: "sequencer", type: "spam_complaint", message: `Queja de spam: ${lead.company}`, payload: { leadId: lead.id } }); }
       else if (e.type === "unsubscribe") { sup(lead.email); sup(lead.phone); move("unsubscribed", "baja (webhook)"); }
       else if (e.type === "call") applyCallOutcome(ctx, lead, e.outcome ?? "no_answer", e.objection);
+      else if (e.type === "meeting" && lead.stage === "meeting") {
+        // El calendario informa si se presentó; el Cierre actúa en su siguiente ciclo
+        if (e.showed === false) lead.metadata.noShowReported = true; // el Cierre lo reagenda o lo da por perdido
+        else { lead.metadata.showed = true; countFunnel(d, lead, "showed"); }
+      }
     });
     await this.broadcast();
   }

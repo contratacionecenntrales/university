@@ -3,9 +3,11 @@
 // traza de todo (eventos, coste, historial del lead).
 import { contextFor, findScript, upsertByTitle } from "@/brain/shared-brain";
 import type { AgentKind, Experiment, Lead, Variant } from "@/domain/types";
-import { SECTOR_AFFINITY, uid } from "@/lib/sim";
+import { OFFERS } from "@/domain/offers";
+import { fakeCompany, fakeContact, SECTOR_AFFINITY, uid } from "@/lib/sim";
+import { addUpsell, closeDeal } from "@/orchestrator/money";
 import {
-  agent, charge, claim, createDecision, did, emit, fail, isSuppressed, moveLead, queue, release, suppress, waited, type TickCtx,
+  agent, charge, claim, countFunnel, createDecision, did, emit, fail, isSuppressed, moveLead, queue, release, suppress, waited, type TickCtx,
 } from "@/orchestrator/context";
 
 import { ObjectionResponse, VariantDraft } from "./schemas";
@@ -31,6 +33,30 @@ const SOURCE_POOL = [
   { id: "lista-comprada-2019", name: "Lista comprada 2019", quality: 0.25 },
   { id: "camaras-comercio", name: "Cámaras de comercio", quality: 0.88 },
 ];
+
+// =============================================================== palancas de dinero (Hormozi)
+
+/** Pérdida "blanda" (no dijo que no): candidata a reactivación más adelante. */
+function softLose(ctx: TickCtx, lead: Lead, agentId: string, detail: string): void {
+  lead.metadata.softLost = true;
+  lead.metadata.lostTick = ctx.tick;
+  lead.metadata.lostAt = ctx.now;
+  moveLead(ctx, lead, "lost", agentId, detail);
+}
+
+/** Speed to lead: tiempo entre la respuesta del lead y la primera acción del equipo (ticks o minutos). */
+function markSpeed(ctx: TickCtx, lead: Lead): void {
+  if (lead.metadata.firstResponseTick !== undefined || typeof lead.metadata.repliedTick !== "number") return;
+  lead.metadata.firstResponseTick = ctx.tick;
+  const elapsed = ctx.mode === "simulation" ? ctx.tick - lead.metadata.repliedTick
+    : Math.max(0, (Date.parse(ctx.now) - Date.parse(String(lead.metadata.repliedAt ?? ctx.now))) / 60000);
+  ctx.d.counters.money.speedSum += elapsed;
+  ctx.d.counters.money.speedCount += 1;
+}
+
+const KEEP_ON_REACTIVATION = new Set(["website", "softLost", "lostTick", "lostAt", "reactivated", "referredBy"]);
+
+const isPriceObjection = (o: string) => /caro|precio|presupuesto|coste|dinero|no (nos )?lo podemos/i.test(o);
 
 // =============================================================== COMMAND
 
@@ -161,6 +187,7 @@ const archivist: Behavior = async (ctx, id) => {
     else if (icp.some((k) => lead.sector.includes(k))) score += 12;
     if (lead.phone) score += 6;
     if (lead.email) score += 6;
+    if (lead.source === "referidos") score += 15; // un referido llega con confianza prestada
     score += ctx.rng.int(-8, 8);
     lead.score = Math.max(0, Math.min(100, score));
     moveLead(ctx, lead, lead.score >= 50 ? "qualified" : "disqualified", id, `score ${lead.score}`);
@@ -193,7 +220,8 @@ async function draftVariant(ctx: TickCtx, id: string, label: string, avoidAngle?
   charge(ctx, id, r);
   return {
     id: uid("var"), label, subject: r.output.subject, angle: r.output.angle, sent: 0, replies: 0, bounces: 0,
-    simTrueReplyRate: Math.round((0.025 + ctx.rng.next() * 0.09) * 1000) / 1000,
+    // Respuesta real en frío B2B: 1,5%–6% (se multiplica por la afinidad del sector)
+    simTrueReplyRate: Math.round((0.015 + ctx.rng.next() * 0.045) * 1000) / 1000,
   };
 }
 
@@ -237,15 +265,18 @@ function render(template: string, lead: Lead): string {
 const BODY = "Buenos días {{contacto}},\n\nAyudamos a negocios de {{sector}} en {{ciudad}} a no perder llamadas ni citas.\n\n¿Le encaja una llamada de 15 minutos esta semana?";
 
 const sequencer: Behavior = async (ctx, id) => {
-  const variants = activeVariants(ctx);
-  if (!variants.length) { agent(ctx, id).currentTask = "Esperando variantes del Copywriter"; return; }
   const p = ctx.d.policy;
   let budget = Math.min(cap(ctx, id), p.dailySendCap - ctx.d.counters.sentToday);
   if (budget <= 0) { agent(ctx, id).currentTask = "Cuota diaria alcanzada"; return; }
 
+  // La reactivación de la base de datos es el lead más barato: se le reserva un hueco por ciclo
+  // (no depende de que haya un experimento A/B en marcha: usa su propio mensaje)
+  budget -= await reactivate(ctx, id, Math.min(1, budget));
+  const variants = activeVariants(ctx);
+  if (!variants.length) { agent(ctx, id).currentTask = "Esperando variantes del Copywriter"; return; }
   const firsts = queue(ctx, id, (l) => l.stage === "qualified" && l.channel === "email" && !!l.email, budget);
   budget -= firsts.length;
-  const followups = budget > 0 ? queue(ctx, id, (l) => l.stage === "contacted" && l.touches < 3 && !l.metadata.simReplyAt
+  const followups = budget > 0 ? queue(ctx, id, (l) => l.stage === "contacted" && l.touches < 3 && !l.metadata.simReplyAt && !l.metadata.reactivated
     && l.lastTouchTick !== null && waited(ctx, { tick: l.lastTouchTick, at: l.lastTouchAt }, 8, p.timing.followupAfterHours), budget) : [];
 
   for (const lead of [...firsts, ...followups]) {
@@ -259,7 +290,7 @@ const sequencer: Behavior = async (ctx, id) => {
       const r = await ctx.connectors.email.send({
         leadId: lead.id, to: lead.email!, variantId: variant.id,
         subject: isFollow ? `Re: ${variant.subject}` : variant.subject, body: render(BODY, lead),
-      }, { rng: ctx.rng, variantReplyRate: variant.simTrueReplyRate * (isFollow ? 0.5 : 1), sourceQuality: source?.quality ?? 0.9,
+      }, { rng: ctx.rng, variantReplyRate: variant.simTrueReplyRate * (isFollow ? 0.5 : 1) * (lead.source === "referidos" ? 3 : 1), sourceQuality: source?.quality ?? 0.9,
         sectorAffinity: affinity(lead.sector) });
       charge(ctx, id, r);
       ctx.d.counters.sentToday++;
@@ -295,7 +326,48 @@ const sequencer: Behavior = async (ctx, id) => {
       agent(ctx, id).metrics.kpiValue++;
     } catch (e) { fail(ctx, id, e); } finally { release(lead); }
   }
+  budget -= followups.length;
+  if (budget > 0) await reactivate(ctx, id, budget);
 };
+
+/**
+ * Reactivación de la base de datos: leads perdidos "en blando" (no concretaron, no se presentaron,
+ * no cerraron) reciben UN mensaje con una oferta nueva pasado un tiempo. Nunca a quien dijo que no,
+ * pidió la baja o está suprimido. Usa la cuota sobrante del día.
+ */
+async function reactivate(ctx: TickCtx, id: string, budget: number): Promise<number> {
+  if (budget <= 0) return 0;
+  let sent = 0;
+  const days = ctx.d.policy.timing.reactivateAfterDays;
+  const list = queue(ctx, id, (l) => l.stage === "lost" && l.metadata.softLost === true && !l.metadata.reactivated && !!l.email
+    && waited(ctx, { tick: l.metadata.lostTick as number | undefined, at: l.metadata.lostAt as string | undefined }, 120, days * 24), budget);
+  for (const lead of list) {
+    try {
+      if (isSuppressed(ctx.d, lead)) { lead.metadata.reactivated = true; continue; }
+      const body = `Hola ${lead.contact || ""}, hace un tiempo hablamos sobre las llamadas que pierde ${lead.company}. ` +
+        `Ahora tenemos ${OFFERS.downsell.name.toLowerCase()} y una auditoría gratuita de 15 minutos. ¿Le interesa retomarlo?`;
+      const r = await ctx.connectors.email.send({ leadId: lead.id, to: lead.email!, subject: `${lead.company}: ¿lo retomamos?`, body, variantId: null },
+        { rng: ctx.rng, variantReplyRate: 0.07, sourceQuality: 0.98, sectorAffinity: affinity(lead.sector) });
+      charge(ctx, id, r);
+      ctx.d.counters.sentToday++;
+      sent++;
+      lead.metadata.reactivated = true;
+      if (r.status === "bounced") { suppress(ctx, lead.email); emit(ctx, { agentId: id, type: "email_bounced", message: `Rebote: ${lead.email}`, payload: { leadId: lead.id, sourceId: lead.source } }); continue; }
+      ctx.d.counters.money.reactivated += 1;
+      // Vida nueva en el embudo: se limpian las marcas de la conversación anterior (si no, nadie lo atendería al responder)
+      for (const k of Object.keys(lead.metadata)) if (!KEEP_ON_REACTIVATION.has(k) && !k.startsWith("f_")) delete lead.metadata[k];
+      lead.touches++;
+      lead.lastTouchTick = ctx.tick;
+      lead.lastTouchAt = ctx.now;
+      lead.metadata.downsell = true; // se le ofrece la versión de entrada
+      emit(ctx, { agentId: id, type: "email_sent", message: `Reactivación: ${lead.company}`, payload: { leadId: lead.id, reactivation: true, followup: true }, costUsd: r.costUsd });
+      moveLead(ctx, lead, "contacted", id, "reactivación de la base de datos");
+      if (r.simulated?.replyInTicks) lead.metadata.simReplyAt = ctx.tick + r.simulated.replyInTicks;
+      did(ctx, id, `Reactivando a ${lead.company}`);
+    } catch (e) { fail(ctx, id, e); } finally { release(lead); }
+  }
+  return sent;
+}
 
 /** Llegada de respuestas (simuladas o reales vía webhook) -> etapa "replied". */
 export function processReplies(ctx: TickCtx): void {
@@ -303,7 +375,7 @@ export function processReplies(ctx: TickCtx): void {
     const at = lead.metadata.simReplyAt;
     if (typeof at !== "number" || at > ctx.tick || lead.stage !== "contacted") continue;
     delete lead.metadata.simReplyAt;
-    registerReply(ctx, lead, ctx.rng.chance(0.72));
+    registerReply(ctx, lead, ctx.rng.chance(0.55));
   }
 }
 
@@ -313,6 +385,7 @@ export function registerReply(ctx: TickCtx, lead: Lead, positive: boolean): void
   if (v) v.replies++;
   lead.metadata.replied = true;
   lead.metadata.positive = positive;
+  if (positive) { lead.metadata.repliedTick = ctx.tick; lead.metadata.repliedAt = ctx.now; }
   emit(ctx, { agentId: "sequencer", type: "reply", message: `Respuesta de ${lead.company} (${positive ? "interesado" : "no interesado"})`,
     payload: { leadId: lead.id, variantId: lead.variantId, positive } });
   moveLead(ctx, lead, positive ? "replied" : "lost", "sequencer", positive ? "respuesta positiva" : "respuesta negativa");
@@ -326,6 +399,7 @@ const messenger: Behavior = async (ctx, id) => {
       { rng: ctx.rng, variantReplyRate: 0.35, sourceQuality: 1, sectorAffinity: affinity(lead.sector) });
       charge(ctx, id, r);
       lead.metadata.whatsapp = true;
+      markSpeed(ctx, lead);
       // Si contesta por WhatsApp, la Agenda puede proponer hueco directamente.
       if (r.simulated?.replyInTicks) lead.metadata.readyToBook = true;
       lead.history.push({ at: ctx.now, agentId: id, action: "whatsapp", detail: "conversación abierta (consentimiento por respuesta)" });
@@ -453,15 +527,18 @@ export function businessHours(ctx: Pick<TickCtx, "mode" | "now">): boolean {
 const caller: Behavior = async (ctx, id) => {
   if (!businessHours(ctx)) { agent(ctx, id).currentTask = "Fuera de horario de llamadas"; return; }
   const t = ctx.d.policy.timing;
-  const targets = queue(ctx, id, (l) => !!l.phone && !l.metadata.readyToBook && !l.metadata.objection && Number(l.metadata.callAttempts ?? 0) < 3
-    && !l.metadata.callQueued && (l.stage === "replied" || (l.stage === "qualified" && l.channel === "phone" && l.score >= 70))
-    && waited(ctx, { tick: l.metadata.lastCallTick as number | undefined, at: l.metadata.lastCallAt as string | undefined }, 3, t.callRetryAfterHours),
-  cap(ctx, id));
+  const callable = (l: Lead) => !!l.phone && !l.metadata.readyToBook && !l.metadata.objection && Number(l.metadata.callAttempts ?? 0) < 3
+    && !l.metadata.callQueued && waited(ctx, { tick: l.metadata.lastCallTick as number | undefined, at: l.metadata.lastCallAt as string | undefined }, 3, t.callRetryAfterHours);
+  // Speed to lead: primero quien acaba de responder; después, los leads fríos de teléfono
+  const hot = queue(ctx, id, (l) => l.stage === "replied" && callable(l), cap(ctx, id));
+  const cold = queue(ctx, id, (l) => l.stage === "qualified" && l.channel === "phone" && l.score >= 70 && callable(l), cap(ctx, id) - hot.length);
+  const targets = [...hot, ...cold];
   for (const lead of targets) {
     try {
       const scripts = contextFor(ctx.d, id);
       const r = await ctx.connectors.voice.call(lead, scripts, { rng: ctx.rng, variantReplyRate: 0, sourceQuality: 1, sectorAffinity: affinity(lead.sector) });
       charge(ctx, id, r);
+      if (lead.stage === "replied") markSpeed(ctx, lead);
       lead.metadata.callAttempts = Number(lead.metadata.callAttempts ?? 0) + 1;
       lead.metadata.lastCallTick = ctx.tick;
       lead.metadata.lastCallAt = ctx.now;
@@ -492,8 +569,15 @@ const objectionHandler: Behavior = async (ctx, id) => {
       const won = ctx.rng.chance(0.55);
       delete lead.metadata.objection;
       lead.history.push({ at: ctx.now, agentId: id, action: "objeción", detail: `«${objection}» → script "${script.title}"` });
-      if (won) lead.metadata.readyToBook = true; else moveLead(ctx, lead, "lost", id, `objeción no superada: ${objection}`);
-      emit(ctx, { agentId: id, type: "task", message: `Objeción «${objection}» con script "${script.title}": ${won ? "superada" : "no superada"}` });
+      let downsold = false;
+      if (won) lead.metadata.readyToBook = true;
+      else if (isPriceObjection(objection) && !lead.metadata.downsell && ctx.rng.chance(0.5)) {
+        // Downsell: en vez de perderlo por precio, se le ofrece la versión de entrada
+        lead.metadata.downsell = true;
+        lead.metadata.readyToBook = true;
+        downsold = true;
+      } else softLose(ctx, lead, id, `objeción no superada: ${objection}`);
+      emit(ctx, { agentId: id, type: "task", message: `Objeción «${objection}» con script "${script.title}": ${won ? "superada" : downsold ? `downsell ofrecido (${OFFERS.downsell.name})` : "no superada"}` });
       did(ctx, id, `Rebatiendo «${objection}»`);
       if (won) agent(ctx, id).metrics.kpiValue++;
       release(lead);
@@ -533,15 +617,16 @@ const scheduler: Behavior = async (ctx, id) => {
     try {
       if (lead.metadata.readyToBook !== true) {
         lead.metadata.bookAttempted = true;
-        if (!ctx.rng.chance(0.55)) { moveLead(ctx, lead, "lost", id, "no concreta reunión por email"); continue; }
+        if (!ctx.rng.chance(0.4)) { softLose(ctx, lead, id, "no concreta reunión por email"); continue; }
         lead.metadata.readyToBook = true; // aceptó reunión: si no hay hueco, los reintentos siguen por esta vía
       }
+      markSpeed(ctx, lead);
       const r = await ctx.connectors.calendar.book(lead);
       charge(ctx, id, r);
       if (!r.booked) {
         const fails = Number(lead.metadata.bookFails ?? 0) + 1;
         lead.metadata.bookFails = fails;
-        if (fails >= 3) moveLead(ctx, lead, "lost", id, "sin hueco tras 3 intentos");
+        if (fails >= 3) softLose(ctx, lead, id, "sin hueco tras 3 intentos");
         else lead.history.push({ at: ctx.now, agentId: id, action: "agenda", detail: `sin hueco, reintento ${fails}/3` });
         continue;
       }
@@ -554,7 +639,34 @@ const scheduler: Behavior = async (ctx, id) => {
       agent(ctx, id).metrics.kpiValue++;
     } catch (e) { fail(ctx, id, e); } finally { release(lead); }
   }
+  await remind(ctx, id);
 };
+
+/** Recordatorios de reunión (sube la asistencia): a mitad de camino en simulación; 24 h antes en modo real. */
+async function remind(ctx: TickCtx, id: string): Promise<void> {
+  const due = ctx.d.leads.filter((l) => l.stage === "meeting" && !l.metadata.reminded && (ctx.mode === "simulation"
+    ? ctx.tick - Number(l.metadata.meetingTick ?? ctx.tick) >= 4
+    : typeof l.metadata.meetingAt === "string" && Date.parse(l.metadata.meetingAt) - Date.parse(ctx.now) <= 24 * 3_600_000));
+  for (const lead of due.slice(0, cap(ctx, id) * 2)) {
+    if (!claim(ctx, lead, id)) continue;
+    try {
+      lead.metadata.reminded = true;
+      if (ctx.mode === "live") {
+        const via = lead.phone ? ctx.connectors.whatsapp : ctx.connectors.email;
+        const to = lead.phone ?? lead.email;
+        if (to) {
+          const r = await via.send({ leadId: lead.id, to, variantId: null, subject: "Recordatorio de nuestra reunión",
+            body: `Hola ${lead.contact || ""}, le recuerdo nuestra reunión: veremos cuántas llamadas pierde ${lead.company} y cómo recuperarlas. ¿Sigue bien la hora?` },
+          { rng: ctx.rng, variantReplyRate: 0, sourceQuality: 1, sectorAffinity: 1 });
+          charge(ctx, id, r);
+        }
+      }
+      ctx.d.counters.money.reminders += 1;
+      lead.history.push({ at: ctx.now, agentId: id, action: "recordatorio", detail: "recordatorio de reunión enviado" });
+      did(ctx, id, `Recordatorio a ${lead.company}`);
+    } catch (e) { fail(ctx, id, e); } finally { release(lead); }
+  }
+}
 
 const closer: Behavior = async (ctx, id) => {
   const t = ctx.d.policy.timing;
@@ -563,6 +675,25 @@ const closer: Behavior = async (ctx, id) => {
   cap(ctx, id));
   let won = 0, closed = 0;
   for (const lead of due) {
+    // ¿Se presentó? (en modo real lo informa el calendario por webhook; si no llega, se asume que sí)
+    if (lead.metadata.showed === undefined) {
+      const showed = ctx.mode === "live" ? !lead.metadata.noShowReported : ctx.rng.chance(lead.metadata.reminded ? 0.82 : 0.6);
+      lead.metadata.showed = showed;
+      if (showed) countFunnel(ctx.d, lead, "showed");
+      else {
+        ctx.d.counters.money.noShows += 1;
+        if (!lead.metadata.rebooked) {
+          // No-show: se reagenda una vez en vez de perderlo
+          lead.metadata.rebooked = true;
+          for (const k of ["showed", "reminded", "meetingTick", "meetingAt", "bookAttempted", "bookFails", "noShowReported"]) delete lead.metadata[k];
+          lead.metadata.readyToBook = true;
+          moveLead(ctx, lead, "replied", id, "no se presentó: se reagenda");
+        } else softLose(ctx, lead, id, "no se presentó dos veces");
+        did(ctx, id, `No-show de ${lead.company}`);
+        release(lead);
+        continue;
+      }
+    }
     if (lead.score >= 90 && lead.employees >= 35 && !lead.metadata.offerAsked) {
       lead.metadata.offerAsked = true;
       const dec = createDecision(ctx, {
@@ -580,8 +711,19 @@ const closer: Behavior = async (ctx, id) => {
       continue;
     }
     closed++;
-    const ok = ctx.rng.chance(0.32 * affinity(lead.sector));
-    moveLead(ctx, lead, ok ? "won" : "lost", id, ok ? "propuesta aceptada" : "no cierra");
+    // Garantía + downsell + referido: cierran más (riesgo invertido y confianza prestada)
+    const p = 0.25 * affinity(lead.sector) * (lead.metadata.downsell ? 1.35 : 1) * (lead.source === "referidos" ? 1.6 : 1);
+    const ok = ctx.rng.chance(Math.min(0.85, p));
+    if (ok) {
+      closeDeal(ctx.d, lead, ctx.now);
+      moveLead(ctx, lead, "won", id, `${lead.deal!.offerName}: ${lead.deal!.setup} € + ${lead.deal!.monthly} €/mes`);
+      emit(ctx, { agentId: id, type: "task", message: `Cliente ganado: ${lead.company} (${lead.deal!.offerName})`, payload: { leadId: lead.id, setup: lead.deal!.setup, monthly: lead.deal!.monthly } });
+      // Upsell: quien ya confió es quien más compra
+      if (!lead.metadata.downsell && ctx.rng.chance(lead.employees >= 15 ? 0.3 : 0.18) && addUpsell(ctx.d, lead)) {
+        emit(ctx, { agentId: id, type: "task", message: `Upsell a ${lead.company}: ${OFFERS.upsell.name} (+${OFFERS.upsell.setup} €)`, payload: { leadId: lead.id } });
+      }
+      askReferral(ctx, id, lead);
+    } else softLose(ctx, lead, id, "no cierra tras la reunión");
     await ctx.connectors.crm.push(ok ? "won" : "lost", lead).catch((e) => fail(ctx, id, e));
     if (ok) won++;
     did(ctx, id, `Cerrando ${lead.company}`);
@@ -593,6 +735,27 @@ const closer: Behavior = async (ctx, id) => {
   }
   void won;
 };
+
+/** Referidos: cada cliente ganado puede presentar a otro negocio (el lead más barato y que mejor cierra). */
+function askReferral(ctx: TickCtx, id: string, client: Lead): void {
+  if (!ctx.rng.chance(0.35)) return;
+  let src = ctx.d.sources.find((s) => s.id === "referidos");
+  if (!src) {
+    src = { id: "referidos", name: "Referidos de clientes", active: true, quality: 1, leads: 0, sent: 0, bounces: 0, openedTick: ctx.tick };
+    ctx.d.sources.push(src);
+  }
+  const c = fakeCompany(ctx.rng);
+  if (ctx.d.leads.some((l) => l.metadata.website === `https://${c.domain}`)) return;
+  ctx.d.leads.push({
+    id: uid("lead"), company: c.company, contact: fakeContact(ctx.rng), email: `info@${c.domain}`, phone: null, sector: client.sector, city: client.city,
+    employees: c.employees, channel: "email", stage: "sourced", score: 0, source: "referidos", variantId: null, touches: 0, lastTouchTick: null, lastTouchAt: null,
+    lockedBy: null, lockUntilTick: null, history: [{ at: ctx.now, agentId: id, action: "referido", detail: `presentado por ${client.company}` }],
+    metadata: { website: `https://${c.domain}`, referredBy: client.id }, createdAt: ctx.now, updatedAt: ctx.now,
+  });
+  src.leads += 1;
+  ctx.d.counters.money.referrals += 1;
+  emit(ctx, { agentId: id, type: "task", message: `${client.company} nos presenta a ${c.company} (referido)` });
+}
 
 const director: Behavior = async (ctx, id) => {
   if (ctx.tick % ctx.d.policy.directorEveryTicks !== 0) agent(ctx, id).currentTask = "Supervisando el equipo";

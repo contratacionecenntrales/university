@@ -32,7 +32,8 @@ export const IngestBody = z.object({
 });
 
 export const ExternalEvent = z.object({
-  type: z.enum(["reply", "bounce", "spam", "unsubscribe", "call"]),
+  type: z.enum(["reply", "bounce", "spam", "unsubscribe", "call", "meeting"]),
+  showed: z.boolean().optional(),
   leadId: z.string().optional(),
   email: z.string().email().optional(),
   positive: z.boolean().optional(),

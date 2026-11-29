@@ -210,7 +210,9 @@ export function defaultPolicy(): AutonomyPolicy {
     directorEveryTicks: 5,
     maxActiveLeads: 2500,
     simTicksPerDay: 240,
-    timing: { followupAfterHours: 72, callRetryAfterHours: 24, closeAfterMeetingHours: 24, leadFetchEveryMinutes: 60, directorSummaryEveryHours: 6 },
+    timing: { followupAfterHours: 72, callRetryAfterHours: 24, closeAfterMeetingHours: 24, leadFetchEveryMinutes: 60, directorSummaryEveryHours: 6, reactivateAfterDays: 60 },
+    // fixedCostPerDayEur: herramientas, dominios, servidor y la parte de tu tiempo de supervisión
+    economics: { usdToEur: 0.92, fixedCostPerDayEur: 120, expectedLifetimeMonths: 14 },
   };
 }
 

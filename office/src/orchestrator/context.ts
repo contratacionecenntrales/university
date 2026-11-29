@@ -1,5 +1,5 @@
 import type { Connectors } from "@/connectors/types";
-import type { Agent, AgentEvent, Decision, DecisionOption, Lead, OfficeData, Risk } from "@/domain/types";
+import type { Agent, AgentEvent, Decision, DecisionOption, FunnelStep, Lead, OfficeData, Risk } from "@/domain/types";
 import { type Rng, uid } from "@/lib/sim";
 
 /** Contexto de un tick: estado, reloj, aleatoriedad, conectores y helpers de trazabilidad. */
@@ -74,8 +74,19 @@ export function queue(ctx: TickCtx, agentId: string, filter: (l: Lead) => boolea
   return out;
 }
 
+const FUNNEL_STEPS = new Set(["qualified", "contacted", "replied", "meeting", "won"]);
+
+/** Cuenta un hito del embudo una sola vez por lead (reagendar o reactivar no infla las tasas). */
+export function countFunnel(d: OfficeData, lead: Lead, step: FunnelStep): void {
+  const key = `f_${step}`;
+  if (lead.metadata[key]) return;
+  lead.metadata[key] = true;
+  d.counters.funnel[step] = (d.counters.funnel[step] ?? 0) + 1;
+}
+
 export function moveLead(ctx: TickCtx, lead: Lead, stage: Lead["stage"], agentId: string, detail?: string): void {
   const from = lead.stage;
+  if (FUNNEL_STEPS.has(stage)) countFunnel(ctx.d, lead, stage as FunnelStep);
   lead.stage = stage;
   lead.updatedAt = ctx.now;
   lead.history.push({ at: ctx.now, agentId, action: `${from} → ${stage}`, detail });

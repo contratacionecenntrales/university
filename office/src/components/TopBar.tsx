@@ -10,9 +10,9 @@ import { Button, fieldCls, STATUS_LABEL } from "./ui";
 
 const SPEEDS = [{ ms: 400, label: "Turbo" }, { ms: 1000, label: "Rápido" }, { ms: 1500, label: "Normal" }, { ms: 4000, label: "Lento" }, { ms: 15000, label: "Real" }];
 
-export function TopBar({ snap, connected, filters, setFilters, onOpenBrain, onOpenVault, onOpenAutonomy }: {
+export function TopBar({ snap, connected, filters, setFilters, onOpenBrain, onOpenVault, onOpenAutonomy, onOpenBusiness }: {
   snap: LiveSnapshot; connected: boolean; filters: MapFilters; setFilters: (f: MapFilters) => void;
-  onOpenBrain: () => void; onOpenVault: () => void; onOpenAutonomy: () => void;
+  onOpenBrain: () => void; onOpenVault: () => void; onOpenAutonomy: () => void; onOpenBusiness: () => void;
 }) {
   const m = snap.metrics;
   const [busy, setBusy] = useState(false);
@@ -24,6 +24,8 @@ export function TopBar({ snap, connected, filters, setFilters, onOpenBrain, onOp
     [`${m.bounceRatePct}%`, "Rebote", m.bounceRatePct > snap.policy.thresholds.bounceRatePct ? "alto" : undefined],
     [String(m.meetings), "Reuniones"],
     [String(m.byStage.won), "Ganados"],
+    [`${Math.round(snap.economics.unit.mrrEur).toLocaleString("es-ES")} €`, "MRR", `caja ${Math.round(snap.economics.unit.cashEur).toLocaleString("es-ES")} €`],
+    [snap.economics.unit.clients ? `${snap.economics.unit.ltgpToCac}:1` : "—", "LTGP:CAC", snap.economics.unit.clients && snap.economics.unit.ltgpToCac < 3 ? "bajo" : "objetivo ≥3"],
     [`$${m.costTodayUsd.toFixed(2)}`, "Coste hoy", `${(m.tokensToday / 1000).toFixed(1)}k tokens`],
     [String(m.pendingDecisions), "Decisiones", m.pendingDecisions ? "pendientes" : undefined],
   ];
@@ -57,6 +59,7 @@ export function TopBar({ snap, connected, filters, setFilters, onOpenBrain, onOp
           <Button onClick={() => run(() => api("/api/engine", "POST", { action: "tick" }))} disabled={busy || snap.policy.autopilot} title="Ejecutar un ciclo">▶ Paso</Button>
           <Button onClick={() => run(() => api("/api/engine", "POST", { action: "tick", ticks: 25 }))} disabled={busy || snap.policy.autopilot} title="Ejecutar 25 ciclos">⏩ ×25</Button>
           <a href="/jarvis" className="inline-flex items-center gap-1.5 rounded-lg border border-learning bg-learning/15 px-3 py-1.5 text-sm font-semibold text-learning hover:bg-learning/25">◉ Modo Jarvis</a>
+          <Button onClick={onOpenBusiness}>💰 Negocio</Button>
           <Button onClick={onOpenAutonomy}>⚙ Autonomía</Button>
           <Button onClick={onOpenBrain}>🧠 Shared Brain</Button>
           <Button onClick={onOpenVault}>🗄 Lead Vault</Button>
@@ -66,7 +69,7 @@ export function TopBar({ snap, connected, filters, setFilters, onOpenBrain, onOp
         {kpis.map(([v, l, hint]) => (
           <div key={l} className="min-w-[118px] shrink-0 rounded-xl border border-line bg-panel px-3 py-2">
             <div className="text-lg font-semibold tabular-nums">{v}</div>
-            <div className="text-[11px] text-muted">{l}{hint ? <span className={hint === "alto" || hint === "pendientes" ? " text-needs" : ""}> · {hint}</span> : null}</div>
+            <div className="text-[11px] text-muted">{l}{hint ? <span className={hint === "alto" || hint === "bajo" || hint === "pendientes" ? " text-needs" : ""}> · {hint}</span> : null}</div>
           </div>
         ))}
         <div className="ml-auto flex shrink-0 items-center gap-2">

@@ -230,6 +230,26 @@ describe("Oficina virtual en el navegador", () => {
     expect(await page.locator('[data-agent="director"]').getAttribute("aria-label")).toMatch(/^Jarvis/);
   });
 
+  it("💰 Negocio: cuentas, embudo, cuello de botella y escalera de ofertas", async () => {
+    await s.api("/api/engine", { method: "POST", json: { action: "tick", ticks: 300 } });
+    await page.getByRole("button", { name: "💰 Negocio" }).click();
+    const modal = page.getByRole("dialog").filter({ hasText: "modelo de dinero" });
+    await expect.poll(() => modal.isVisible()).toBe(true);
+    const st = await state();
+    expect(await modal.locator("[data-bottleneck]").getAttribute("data-bottleneck")).toBe(st.economics.bottleneck.constraint);
+    await expect.poll(() => modal.getByText(st.economics.bottleneck.title).isVisible()).toBe(true);
+    for (const t of ["LTGP : CAC", "MRR", "Embudo frente a referencia", "Escalera de ofertas", "Upsells", "Referidos"]) {
+      expect(await modal.getByText(t, { exact: true }).first().isVisible()).toBe(true);
+    }
+    await page.keyboard.press("Escape");
+    // Jarvis responde de negocio
+    await page.getByRole("tab", { name: /Jarvis/ }).click();
+    const input = page.getByRole("textbox", { name: "Mensaje para Jarvis" });
+    await input.fill("¿cuál es mi cuello de botella?");
+    await input.press("Enter");
+    await expect.poll(() => page.getByText(/cuello de botella/i).last().isVisible(), { timeout: 10_000 }).toBe(true);
+  });
+
   it("ningún error en consola durante toda la sesión", () => {
     expect(errors).toEqual([]);
   });

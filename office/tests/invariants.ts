@@ -43,7 +43,10 @@ export function checkInvariants(d: OfficeData, opts: { stuckTicks?: number } = {
     ids.add(l.id);
     if (l.email) emails.set(l.email.toLowerCase(), (emails.get(l.email.toLowerCase()) ?? 0) + 1);
     if (l.score < 0 || l.score > 100) errs.push(`score fuera de rango ${l.id}`);
-    if (l.touches > 3) errs.push(`${l.company}: ${l.touches} toques (> 3)`);
+    // 3 toques de secuencia + como mucho 1 de reactivación
+    if (l.touches > (l.metadata.reactivated ? 4 : 3)) errs.push(`${l.company}: ${l.touches} toques`);
+    if (l.metadata.reactivated && !l.metadata.softLost) errs.push(`${l.company}: reactivado sin ser pérdida blanda`);
+    if (l.stage === "won" && !l.deal) errs.push(`${l.company}: ganado sin acuerdo registrado`);
     if (l.lockedBy && (l.lockUntilTick ?? -1) < tick - 1) errs.push(`lock caducado sin liberar en ${l.id}`);
     if (["contacted", "replied", "meeting", "won"].includes(l.stage) && !l.email && !l.phone) errs.push(`${l.id} en ${l.stage} sin canal`);
     // Leads "vivos" que nadie atiende: replied sin ruta de salida durante demasiado tiempo

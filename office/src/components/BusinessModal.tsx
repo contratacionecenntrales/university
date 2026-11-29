@@ -1,0 +1,118 @@
+"use client";
+
+import { OFFERS } from "@/domain/offers";
+import type { LiveSnapshot } from "@/hooks/useOffice";
+import { BENCHMARKS } from "@/orchestrator/economics";
+
+import { Chip, Modal } from "./ui";
+
+const eur = (n: number) => `${Math.round(n).toLocaleString("es-ES")} €`;
+const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+
+function Stat({ value, label, hint, tone }: { value: string; label: string; hint?: string; tone?: "ok" | "warn" | "bad" }) {
+  const color = tone === "ok" ? "text-working" : tone === "warn" ? "text-needs" : tone === "bad" ? "text-paused" : "";
+  return (
+    <div className="rounded-xl border border-line bg-panel-2 p-3">
+      <div className={`text-xl font-semibold tabular-nums ${color}`}>{value}</div>
+      <div className="text-xs text-muted">{label}</div>
+      {hint && <div className="mt-1 text-[11px] text-muted">{hint}</div>}
+    </div>
+  );
+}
+
+export function BusinessModal({ open, onClose, snap }: { open: boolean; onClose: () => void; snap: LiveSnapshot }) {
+  const e = snap.economics;
+  const u = e.unit;
+  const ratioTone = u.clients === 0 ? undefined : u.ltgpToCac >= 3 ? "ok" : u.ltgpToCac >= 1 ? "warn" : "bad";
+  const steps: { key: keyof typeof BENCHMARKS; label: string; from: string; to: string }[] = [
+    { key: "reply", label: "Respuesta", from: "contactados", to: "respondieron" },
+    { key: "book", label: "Agendado", from: "respondieron", to: "reuniones" },
+    { key: "show", label: "Asistencia", from: "reuniones", to: "presentados" },
+    { key: "close", label: "Cierre", from: "presentados", to: "ganados" },
+  ];
+  const m = e.money;
+  return (
+    <Modal open={open} onClose={onClose} title="💰 Negocio · modelo de dinero" wide>
+      <div className="space-y-5">
+        <section className="rounded-xl border border-learning/40 bg-learning/10 p-4" data-bottleneck={e.bottleneck.constraint}>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-learning">Cuello de botella · arregla solo esto</div>
+          <h3 className="mt-1 text-lg font-semibold">{e.bottleneck.title}</h3>
+          <p className="text-sm text-muted">{e.bottleneck.metric}</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm">{e.bottleneck.advice.map((a) => <li key={a}>{a}</li>)}</ol>
+        </section>
+
+        <section>
+          <h3 className="mb-2 text-sm font-semibold">Las cuentas</h3>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Stat value={String(u.clients)} label="Clientes" />
+            <Stat value={eur(u.cashEur)} label="Caja cobrada" hint="altas + primera cuota + upsells" />
+            <Stat value={eur(u.mrrEur)} label="MRR" hint="ingreso recurrente mensual" />
+            <Stat value={eur(u.ltgpPerClientEur)} label="LTGP por cliente" hint={`beneficio bruto en ${snap.policy.economics.expectedLifetimeMonths} meses`} />
+            <Stat value={eur(u.cacEur)} label="CAC" hint="coste de conseguir un cliente" />
+            <Stat value={u.clients ? `${u.ltgpToCac} : 1` : "—"} label="LTGP : CAC" hint="objetivo ≥ 3 : 1" tone={ratioTone} />
+            <Stat value={u.clients ? `${u.paybackMonths} meses` : "—"} label="Recuperación del CAC" />
+            <Stat value={u.clients ? `${u.cash30ToCac}×` : "—"} label="Caja 30 días / CAC" hint="> 1 = el cliente se paga solo" tone={u.clients ? (u.cash30ToCac >= 1 ? "ok" : "warn") : undefined} />
+          </div>
+          {snap.mode === "simulation" && <p className="mt-2 text-xs text-muted">En simulación el CAC incluye los costes del sistema y {eur(snap.policy.economics.fixedCostPerDayEur)}/día de costes fijos (ajustable en la política).</p>}
+        </section>
+
+        <section>
+          <h3 className="mb-2 text-sm font-semibold">Embudo frente a referencia</h3>
+          <div className="space-y-2">
+            {steps.map((s) => {
+              const v = e.funnel[s.key];
+              const ref = BENCHMARKS[s.key];
+              const ok = v >= ref;
+              return (
+                <div key={s.key} className="text-sm">
+                  <div className="flex justify-between gap-2">
+                    <span>{s.label} <span className="text-xs text-muted">({s.from} → {s.to})</span></span>
+                    <span className={`tabular-nums ${ok ? "text-working" : "text-needs"}`}>{pct(v)} <span className="text-muted">/ ref. {pct(ref)}</span></span>
+                  </div>
+                  <div className="relative mt-1 h-2 rounded-full bg-line">
+                    <div className={`h-2 rounded-full ${ok ? "bg-working" : "bg-needs"}`} style={{ width: `${Math.min(100, (v / Math.max(ref * 1.6, v)) * 100)}%` }} />
+                    <div className="absolute top-[-3px] h-3.5 w-0.5 bg-fg/60" style={{ left: `${Math.min(100, (ref / Math.max(ref * 1.6, v)) * 100)}%` }} title="referencia" />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-xs text-muted">
+            {Object.entries(e.funnel.counts).map(([k, n]) => `${({ qualified: "cualificados", contacted: "contactados", replied: "respondieron", meeting: "reuniones", showed: "presentados", won: "ganados" } as Record<string, string>)[k]} ${n}`).join(" · ")}
+          </p>
+        </section>
+
+        <section>
+          <h3 className="mb-2 text-sm font-semibold">Palancas del modelo de dinero</h3>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Stat value={String(m.upsells)} label="Upsells" hint={OFFERS.upsell.name} />
+            <Stat value={String(m.downsells)} label="Downsells" hint="en vez de perderlo por precio" />
+            <Stat value={String(m.referrals)} label="Referidos" hint="presentados por clientes" />
+            <Stat value={String(m.reactivated)} label="Reactivaciones" hint="leads «casi» recuperados" />
+            <Stat value={String(m.reminders)} label="Recordatorios" />
+            <Stat value={e.showRatePct === null ? "—" : `${e.showRatePct}%`} label="Asistencia" hint={`${m.noShows} ausencias (se reagendan una vez)`} />
+            <Stat value={e.speedToLead === null ? "—" : e.speedToLead < 1 ? "inmediata" : `${e.speedToLead} ${snap.mode === "simulation" ? "ciclos" : "min"}`} label="Velocidad de respuesta" hint="de la respuesta del lead a la primera acción" />
+            <Stat value={String(e.funnel.counts.won)} label="Ganados (total)" />
+          </div>
+        </section>
+
+        <section>
+          <h3 className="mb-2 text-sm font-semibold">Escalera de ofertas</h3>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {Object.values(OFFERS).map((o) => (
+              <div key={o.id} className="rounded-xl border border-line bg-panel-2 p-3 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <b>{o.name}</b>
+                  <Chip className="text-muted">{({ attraction: "entrada", core: "principal", downsell: "downsell", upsell: "upsell" } as const)[o.kind]}</Chip>
+                </div>
+                <p className="mt-1 tabular-nums">{o.setup ? eur(o.setup) : "Gratis"}{o.monthly ? ` + ${eur(o.monthly)}/mes` : ""}</p>
+                <p className="mt-1 text-xs text-muted">{o.promise}</p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-muted">Precios de ejemplo en <code>src/domain/offers.ts</code>: ajústalos a tu tarifa real.</p>
+        </section>
+      </div>
+    </Modal>
+  );
+}

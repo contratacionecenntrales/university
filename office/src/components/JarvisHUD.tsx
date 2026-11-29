@@ -275,6 +275,14 @@ export function JarvisHUD() {
               <Gauge label="Presupuesto" value={Math.round(m.costTodayUsd * 100) / 100} max={p.dailyBudgetUsd} suffix=" $" warn={m.costTodayUsd > p.dailyBudgetUsd * 0.8} />
             </div>
           </Panel>
+          <Panel title="Negocio">
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm" data-hud-business>
+              <div><dt className="text-[10px] uppercase tracking-[0.2em] text-teal-200/50">MRR</dt><dd className="text-lg font-semibold tabular-nums" style={{ color: C }}>{Math.round(snap.economics.unit.mrrEur).toLocaleString("es-ES")} €</dd></div>
+              <div><dt className="text-[10px] uppercase tracking-[0.2em] text-teal-200/50">LTGP:CAC</dt><dd className="text-lg font-semibold tabular-nums" style={{ color: snap.economics.unit.clients && snap.economics.unit.ltgpToCac < 3 ? "#fb7185" : C }}>{snap.economics.unit.clients ? `${snap.economics.unit.ltgpToCac}:1` : "—"}</dd></div>
+            </dl>
+            <p className="mt-3 text-[11px] uppercase tracking-[0.2em] text-teal-200/50">Cuello de botella</p>
+            <p className="text-sm text-amber-100">{snap.economics.bottleneck.title}</p>
+          </Panel>
           <Panel title="Embudo">
             <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
               {[["Leads", m.leadsTotal], ["Cualificados", m.byStage.qualified], ["Contactados", m.byStage.contacted], ["Respondieron", m.byStage.replied],

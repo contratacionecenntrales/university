@@ -7,6 +7,7 @@ import { CATEGORY_LABEL } from "@/brain/shared-brain";
 import { LEAD_STAGES, RISK_ORDER, type Agent, type JarvisProposal, type OfficeData, type Risk } from "@/domain/types";
 import { uid } from "@/lib/sim";
 import type { Engine } from "@/orchestrator/engine";
+import { economics, findBottleneck } from "@/orchestrator/economics";
 import { globalMetrics } from "@/orchestrator/snapshot";
 
 export type ToolLevel = "read" | "act" | "confirm";
@@ -150,6 +151,26 @@ export const TOOLS: JarvisTool[] = [
     schema: z.object({ categoria: z.enum(["rule", "knowledge", "learning", "script"]).optional() }),
     run: async ({ categoria }, ctx) => read(ctx, (d) => d.brain.filter((b) => b.active && (!categoria || b.category === categoria))
       .map((b) => ({ tipo: CATEGORY_LABEL[b.category], titulo: b.title, contenido: b.content.slice(0, 200), prioridad: b.priority }))),
+  }),
+
+  tool({
+    name: "economia_negocio", level: "read",
+    description: "Las cuentas del negocio: clientes, caja cobrada, MRR, beneficio bruto por cliente (LTGP), coste de adquisición (CAC), ratio LTGP:CAC, meses de retorno, y las palancas del modelo de dinero (upsells, downsells, referidos, reactivaciones, asistencia, velocidad de respuesta).",
+    schema: z.object({}),
+    run: async (_i, ctx) => read(ctx, (d) => {
+      const e = economics(d, ctx.engine.mode);
+      return { ...e.unit, embudo: e.funnel.counts, tasas: { respuesta: e.funnel.reply, agendado: e.funnel.book, asistencia: e.funnel.show, cierre: e.funnel.close },
+        palancas: { upsells: e.money.upsells, downsells: e.money.downsells, referidos: e.money.referrals, reactivados: e.money.reactivated,
+          recordatorios: e.money.reminders, ausencias: e.money.noShows, asistenciaPct: e.showRatePct, velocidadRespuesta: e.speedToLead },
+        nota: ctx.engine.mode === "simulation" ? "En simulación el CAC solo incluye costes del sistema y los fijos configurados." : undefined };
+    }),
+  }),
+
+  tool({
+    name: "cuello_de_botella", level: "read",
+    description: "Detecta la etapa del embudo que más frena el crecimiento (teoría de restricciones) y devuelve qué hacer. Úsala para '¿qué mejoro?', '¿cómo crezco?'.",
+    schema: z.object({}),
+    run: async (_i, ctx) => read(ctx, (d) => findBottleneck(d)),
   }),
 
   tool({
