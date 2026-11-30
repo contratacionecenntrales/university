@@ -7,7 +7,10 @@ import { uid } from "@/lib/sim";
 import { resumeAgent } from "./context";
 import { closeDeal } from "./money";
 
-export class DecisionError extends Error {}
+export class DecisionError extends Error {
+  // Se identifica por nombre: Next.js puede cargar este módulo en varios paquetes (instanceof no es fiable entre ellos)
+  override name = "DecisionError";
+}
 
 export function resolveDecision(
   d: OfficeData, decisionId: string, optionId: string, by: "human" | "autonomy", note = "",
@@ -47,6 +50,8 @@ export function resolveDecision(
 
 function execute(d: OfficeData, action: DecisionAction, dec: Decision, now: string): void {
   switch (action.type) {
+    case "meta_ads_create":
+      return; // la creación (asíncrona, en Meta) la ejecuta el motor antes de dar la decisión por resuelta
     case "noop":
       return;
     case "resume_agent": {

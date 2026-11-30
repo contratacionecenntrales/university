@@ -202,6 +202,47 @@ def _meta(fn):
         raise HTTPException(422, str(e)) from None
 
 
+@app.get("/api/meta-ads/health", dependencies=[Depends(require_api_key)])
+def meta_health():
+    return {"ok": True, "module": meta_ads.MODULE_DIR.exists()}
+
+
+class MetaTenantIn(BaseModel):
+    account: dict
+    current: list[dict] | str | None = None
+    previous: list[dict] | str | None = None
+    daily: list[dict] | str | None = None
+    breakdown: list[dict] | str | None = None
+    last_days: int = 7
+    brief: dict | None = None
+    spec: dict | None = None
+    spec_hash: str | None = None
+    approved_by: str | None = None
+
+
+def _tenant(payload: MetaTenantIn, token: str) -> meta_ads.Tenant:
+    return meta_ads.Tenant(payload.account, token)
+
+
+@app.post("/api/meta-ads/t/analyze", dependencies=[Depends(require_api_key)])
+def meta_t_analyze(payload: MetaTenantIn, x_meta_token: str = Header(default="")):
+    rows = payload.model_dump(include={"current", "previous", "daily", "breakdown", "last_days"}, exclude_none=True)
+    return _meta(lambda: meta_ads.tenant_analyze(_tenant(payload, x_meta_token), rows))
+
+
+@app.post("/api/meta-ads/t/plan-campaign", dependencies=[Depends(require_api_key)])
+def meta_t_plan(payload: MetaTenantIn, x_meta_token: str = Header(default="")):
+    return _meta(lambda: meta_ads.tenant_plan_campaign(_tenant(payload, x_meta_token), payload.brief or {}))
+
+
+@app.post("/api/meta-ads/t/create", dependencies=[Depends(require_api_key)])
+def meta_t_create(payload: MetaTenantIn, x_meta_token: str = Header(default="")):
+    if not payload.spec or not payload.spec_hash:
+        raise HTTPException(422, "Faltan spec y spec_hash")
+    return _meta(lambda: meta_ads.tenant_create(_tenant(payload, x_meta_token), payload.spec, payload.spec_hash,
+                                                (payload.approved_by or "")[:120]))
+
+
 @app.get("/api/meta-ads/status", dependencies=[Depends(require_api_key)])
 def meta_status():
     with session_scope() as s:

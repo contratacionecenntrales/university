@@ -45,6 +45,11 @@ export function charge(ctx: TickCtx, agentId: string, usage: { tokens: number; c
 }
 
 export function fail(ctx: TickCtx, agentId: string, err: unknown): void {
+  // Un canal sin conectar no es un fallo del agente: queda esperando la conexión
+  if (err instanceof Error && err.name === "NotConnectedError") {
+    agent(ctx, agentId).currentTask = `Esperando conexión: ${err.message}`;
+    return;
+  }
   agent(ctx, agentId).metrics.errorsTotal += 1;
   emit(ctx, { agentId, type: "error", message: err instanceof Error ? err.message : String(err) });
 }

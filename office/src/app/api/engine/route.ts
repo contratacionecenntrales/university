@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 import { body, handle } from "@/lib/http";
-import { getEngine } from "@/orchestrator/engine";
+import { PlatformError } from "@/platform/service";
+import { workspaceEngine } from "@/platform/http";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -15,7 +16,11 @@ const Body = z.object({
 export function POST(req: Request) {
   return handle(async () => {
     const { action, ticks } = await body(req, Body);
-    const e = await getEngine();
+    const { engine: e, access } = await workspaceEngine(req, "operate");
+    // Reiniciar un espacio REAL borra sus datos: solo el propietario
+    if (action === "reset" && access.workspace.kind === "live" && access.role !== "owner") {
+      throw new PlatformError("Solo el propietario puede reiniciar un espacio real (borra todos sus datos)", 403);
+    }
     if (action === "tick") await e.runTicks(ticks ?? 1);
     if (action === "start") await e.setPolicy({ autopilot: true });
     if (action === "stop") await e.setPolicy({ autopilot: false });

@@ -1,23 +1,35 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 /**
- * Autenticación básica opcional del panel y la API interna.
- * Activa con OFFICE_ADMIN_PASSWORD (usuario: OFFICE_ADMIN_USER, por defecto "admin").
- * Los webhooks usan su propio secreto (WEBHOOK_SECRET).
+ * Plataforma SaaS:
+ * - Páginas privadas (/app, /admin): sin cookie de sesión → /login. La sesión se valida en el servidor.
+ * - API: cada ruta comprueba sesión, espacio de trabajo y rol. Aquí solo se añade la protección CSRF:
+ *   las peticiones que modifican algo desde un navegador deben venir del mismo origen.
+ * - Webhooks (/api/webhooks, /api/billing/webhook) usan sus propios secretos y quedan fuera del control de origen.
  */
+const PRIVATE_PAGES = /^\/(app|admin)(\/|$)/;
+const ORIGIN_EXEMPT = /^\/api\/(webhooks|billing\/webhook)(\/|$)/;
+
 export function middleware(req: NextRequest) {
-  const password = process.env.OFFICE_ADMIN_PASSWORD;
-  if (!password || req.nextUrl.pathname.startsWith("/api/webhooks/")) return NextResponse.next();
-  const user = process.env.OFFICE_ADMIN_USER ?? "admin";
-  const header = req.headers.get("authorization") ?? "";
-  const [scheme, encoded] = header.split(" ");
-  if (scheme === "Basic" && encoded) {
-    let decoded = "";
-    try { decoded = atob(encoded); } catch { /* base64 inválido -> 401 */ }
-    const i = decoded.indexOf(":"); // la contraseña puede contener ":"
-    if (i > 0 && decoded.slice(0, i) === user && decoded.slice(i + 1) === password) return NextResponse.next();
+  const { pathname, search } = req.nextUrl;
+
+  if (PRIVATE_PAGES.test(pathname) && !req.cookies.get("sid")?.value) {
+    const url = req.nextUrl.clone();
+    url.pathname = "/login";
+    url.search = `?next=${encodeURIComponent(pathname + search)}`;
+    return NextResponse.redirect(url);
   }
-  return new NextResponse("Autenticación requerida", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="Oficina virtual"' } });
+
+  if (pathname.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(req.method) && !ORIGIN_EXEMPT.test(pathname)) {
+    const origin = req.headers.get("origin");
+    if (origin) {
+      const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+      let ok = false;
+      try { ok = new URL(origin).host === host; } catch { ok = false; }
+      if (!ok) return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
+    }
+  }
+  return NextResponse.next();
 }
 
-export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };
+export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg).*)"] };

@@ -5,13 +5,14 @@ import { AgentReply } from "@/agents/schemas";
 import { buildConnectors, connectorStatuses, officeMode, type Connectors } from "@/connectors";
 import { adapterFromEnv, type PersistenceAdapter } from "@/db/adapters";
 import { Store } from "@/db/store";
-import type { AutonomyPolicy, Lead, OfficeSnapshot, PolicyPatch } from "@/domain/types";
+import type { MetaAdsPlan } from "@/connectors/types";
+import type { AutonomyPolicy, Decision, Lead, OfficeSnapshot, PolicyPatch } from "@/domain/types";
 import { createRng, type Rng, uid } from "@/lib/sim";
 
 import { applyCallOutcome, registerReply } from "@/agents/behaviors";
-import { countFunnel, pauseAgent, resumeAgent, type TickCtx } from "./context";
+import { countFunnel, createDecision, pauseAgent, resumeAgent, type TickCtx } from "./context";
 import { churnClient } from "./money";
-import { resolveDecision } from "./decisions";
+import { DecisionError, resolveDecision } from "./decisions";
 import { buildSnapshot } from "./snapshot";
 import { runTick } from "./tick";
 
@@ -19,20 +20,65 @@ type Listener = (s: OfficeSnapshot) => void;
 
 export class Engine {
   readonly store: Store;
-  readonly connectors: Connectors;
+  connectors: Connectors;
+  /** Límites del plan del espacio de trabajo (los fija la plataforma). */
+  limits: { maxDailySends: number | null } = { maxDailySends: null };
   readonly mode: "simulation" | "live";
   private rng: Rng;
   private clock: () => Date;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<Listener>();
   private ticking = false;
+  private stopped = false;
 
-  constructor(opts: { adapter?: PersistenceAdapter; connectors?: Connectors; rng?: Rng; mode?: "simulation" | "live"; clock?: () => Date } = {}) {
+  constructor(opts: { adapter?: PersistenceAdapter; connectors?: Connectors; rng?: Rng; mode?: "simulation" | "live"; clock?: () => Date;
+    /** Datos iniciales: "live" = espacio real sin fuentes de ejemplo. */ seed?: "demo" | "live" } = {}) {
     this.clock = opts.clock ?? (() => new Date());
-    this.store = new Store(opts.adapter ?? adapterFromEnv());
+    this.store = new Store(opts.adapter ?? adapterFromEnv(), opts.seed ?? "demo");
     this.connectors = opts.connectors ?? buildConnectors();
     this.mode = opts.mode ?? officeMode();
     this.rng = opts.rng ?? createRng();
+  }
+
+  /**
+   * Meta Ads en modo plataforma: deja la campaña auditada como decisión CRÍTICA (nunca se resuelve sola).
+   * Solo una persona puede aprobarla; entonces se crea en pausa en Meta.
+   */
+  async requestMetaCampaign(plan: MetaAdsPlan, requestedBy: string): Promise<Decision> {
+    if (plan.status !== "LISTO" || !plan.spec || !plan.spec_hash) throw new Error("La campaña no ha pasado la auditoría");
+    const spec = plan.spec, specHash = plan.spec_hash, s = plan.summary;
+    return this.store.mutate((d) => {
+      const ctx = { d, tick: d.counters.tick, now: this.clock().toISOString(), rng: this.rng, connectors: this.connectors, mode: this.mode, work: new Map() };
+      const dec = createDecision(ctx, {
+        agentId: "strategist", kind: "approve", risk: "critical", dedupeKey: `meta-${specHash.slice(0, 12)}`,
+        title: `Crear en Meta (en pausa): ${s.campaign ?? "campaña"}`,
+        context: `${s.objective ?? ""} · ${s.daily_budget ?? "?"} ${s.currency ?? ""}/día · ${(s.adsets ?? []).length} conjuntos · ${(s.ads ?? []).length} anuncios. ` +
+          `Pedida por ${requestedBy}. Se crea TODO en pausa: la activas tú en Ads Manager.` + (s.warnings?.length ? ` Avisos: ${s.warnings.slice(0, 3).join(" · ")}` : ""),
+        options: [
+          { id: "create", label: "Crear en pausa", description: "Crear la campaña en Meta, todo en PAUSED", recommended: true, action: { type: "meta_ads_create", spec, specHash } },
+          { id: "discard", label: "Descartar", description: "No crear nada", action: { type: "noop" } },
+        ],
+      });
+      return structuredClone(dec);
+    });
+  }
+
+  /** Sustituye los conectores (al cambiar las credenciales del espacio de trabajo) y avisa a la interfaz. */
+  async setConnectors(c: Connectors): Promise<void> {
+    this.connectors = c;
+    await this.broadcast();
+  }
+
+  /** Detiene el bucle (espacio suspendido, eliminado o descargado de memoria). */
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+  }
+
+  /** Permite volver a arrancar el bucle tras stop() (p. ej. al reactivar un espacio suspendido). */
+  resume(): Promise<void> {
+    this.stopped = false;
+    return this.syncLoop();
   }
 
   // ------------------------------------------------------------ ticks
@@ -57,6 +103,7 @@ export class Engine {
   /** Arranca el bucle si la política tiene el piloto automático activo. */
   async syncLoop(): Promise<void> {
     const policy = await this.store.read((d) => d.policy);
+    if (this.stopped) return;
     if (policy.autopilot && !this.timer) this.schedule(policy.tickMs);
     if (!policy.autopilot && this.timer) { clearTimeout(this.timer); this.timer = null; }
   }
@@ -66,7 +113,7 @@ export class Engine {
       try { await this.tick(); } catch (e) { console.error("[engine] tick falló", e); }
       const p = await this.store.read((d) => d.policy);
       this.timer = null;
-      if (p.autopilot) this.schedule(p.tickMs);
+      if (p.autopilot && !this.stopped) this.schedule(p.tickMs);
     }, ms);
   }
 
@@ -95,6 +142,10 @@ export class Engine {
   // ------------------------------------------------------------ comandos
 
   async setPolicy(patch: PolicyPatch): Promise<AutonomyPolicy> {
+    const max = this.limits.maxDailySends;
+    if (max !== null && patch.dailySendCap !== undefined && patch.dailySendCap > max) {
+      throw new Error(`Tu plan permite como máximo ${max} envíos al día: amplíalo en Ajustes → Facturación`);
+    }
     const p = await this.store.mutate((d) => {
       const t = { ...d.policy.thresholds, ...(patch.thresholds ?? {}) };
       const timing = { ...d.policy.timing, ...(patch.timing ?? {}) };
@@ -111,7 +162,22 @@ export class Engine {
     return p;
   }
 
-  async resolve(decisionId: string, optionId: string, note = ""): Promise<void> {
+  async resolve(decisionId: string, optionId: string, note = "", actor = "humano"): Promise<void> {
+    // Campañas de Meta: se crean (en pausa) ANTES de dar la decisión por resuelta. Si Meta falla, sigue pendiente.
+    const action = await this.store.read((d) => {
+      const dec = d.decisions.find((x) => x.id === decisionId && x.status === "pending");
+      return structuredClone(dec?.options.find((o) => o.id === optionId)?.action ?? null);
+    });
+    if (action?.type === "meta_ads_create") {
+      const meta = this.connectors.metaAds;
+      if (!meta.createApproved) throw new DecisionError("Meta Ads no está conectado en modo plataforma");
+      const r = await meta.createApproved(action.spec, action.specHash, actor);
+      note = [note, `Creada en Meta EN PAUSA (${r.status ?? "ok"}${r.campaign_id ? `, campaña ${r.campaign_id}` : ""}). Actívala en Ads Manager.`].filter(Boolean).join(" · ");
+      await this.store.mutate((d) => {
+        d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: this.clock().toISOString(), agentId: "strategist", type: "task",
+          message: `Campaña de Meta creada en pausa por ${actor}${r.campaign_id ? ` (${r.campaign_id})` : ""}` });
+      });
+    }
     const toCrm = await this.store.mutate((d) => {
       resolveDecision(d, decisionId, optionId, "human", note);
       refreshStatuses(d);

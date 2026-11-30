@@ -37,7 +37,7 @@ export function globalMetrics(d: Readonly<OfficeData>): GlobalMetrics {
 }
 
 export function buildSnapshot(d: Readonly<OfficeData>, mode: "simulation" | "live", connectors: ConnectorStatus[]): OfficeSnapshot {
-  const llmMode = connectors.find((c) => c.id === "llm")?.mode ?? "mock";
+  const llmMode = connectors.find((c) => c.id === "llm")?.mode === "live" ? "live" as const : "mock" as const;
   const pending = d.decisions.filter((x) => x.status === "pending");
   const resolved = d.decisions.filter((x) => x.status === "resolved").slice(-25);
   const m = globalMetrics(d);

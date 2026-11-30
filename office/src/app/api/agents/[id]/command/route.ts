@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { body, handle } from "@/lib/http";
-import { getEngine } from "@/orchestrator/engine";
+import { engineFor } from "@/platform/http";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -12,6 +12,6 @@ export function POST(req: Request, { params }: { params: Promise<{ id: string }>
   return handle(async () => {
     const { id } = await params;
     const { message, saveAsRule } = await body(req, Body);
-    return { answer: await (await getEngine()).command(id, message, saveAsRule) };
+    return { answer: await (await engineFor(req, "operate")).command(id, message, saveAsRule) };
   });
 }

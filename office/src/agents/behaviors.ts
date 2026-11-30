@@ -122,6 +122,11 @@ const strategist: Behavior = async (ctx, id) => {
 const researcher: Behavior = async (ctx, id) => {
   const active = ctx.d.sources.filter((s) => s.active).length;
   agent(ctx, id).metrics.kpiValue = active;
+  if (ctx.mode === "live") {
+    // En real no se inventan fuentes: se analizan las que entregan leads (webhook o ingesta)
+    if (ctx.tick % 10 === 0) did(ctx, id, active ? `Vigilando ${active} fuente${active === 1 ? "" : "s"} de leads` : "Sin fuentes de leads: conecta una en Ajustes → Conexiones", 0);
+    return;
+  }
   if (ctx.rng.chance(active < 3 ? 0.15 : 0.03)) {
     const candidate = SOURCE_POOL.find((p) => !ctx.d.sources.some((s) => s.id === p.id));
     if (!candidate) return;

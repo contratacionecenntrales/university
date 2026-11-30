@@ -226,8 +226,21 @@ export const TOOLS: JarvisTool[] = [
       valor_cliente_eur: z.number().min(1).max(100000).describe("Ingreso medio por cliente (AOV)"),
     }),
     run: async ({ producto, url, presupuesto_diario_eur, valor_cliente_eur }, ctx) => {
-      const r = await ctx.engine.connectors.metaAds.requestCampaign({ product: producto, link: url,
-        daily_budget: presupuesto_diario_eur, aov: valor_cliente_eur });
+      const brief = { product: producto, link: url, daily_budget: presupuesto_diario_eur, aov: valor_cliente_eur };
+      const meta = ctx.engine.connectors.metaAds;
+      if (meta.platformMode && meta.planCampaign) {
+        // Plataforma: plan + auditoría en el servicio; la aprobación es una decisión CRÍTICA de esta empresa
+        const plan = await meta.planCampaign(brief);
+        if (plan.status !== "LISTO") {
+          ctx.actions.push({ tool: "meta_ads_solicitar_campana", summary: `Campaña bloqueada por la auditoría: falta ${(plan.missing ?? []).length || "información"}` });
+          return { queued: false, status: "BLOQUEADO", missing: plan.missing, validation: plan.validation };
+        }
+        const dec = await ctx.engine.requestMetaCampaign(plan, "Jarvis");
+        ctx.actions.push({ tool: "meta_ads_solicitar_campana", summary: `Campaña «${plan.summary.campaign ?? producto}» pendiente de tu aprobación (decisión crítica)` });
+        return { queued: true, status: "PENDIENTE_APROBACION", decisionId: dec.id, summary: plan.summary,
+          note: "Está en la bandeja de decisiones como crítica: al aprobarla se crea en pausa en Meta." };
+      }
+      const r = await meta.requestCampaign(brief);
       ctx.actions.push({ tool: "meta_ads_solicitar_campana", summary: r.queued
         ? `Campaña «${r.summary?.campaign ?? producto}» en cola de aprobación (#${r.approval_id})`
         : r.status === "BLOQUEADO" ? `Campaña bloqueada por la auditoría: falta ${(r.missing ?? []).length || "información"}` : "Campaña simulada (backend no conectado)" });

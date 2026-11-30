@@ -1,6 +1,6 @@
 import { handle } from "@/lib/http";
 import { LEAD_STAGES, type LeadStage } from "@/domain/types";
-import { getEngine } from "@/orchestrator/engine";
+import { engineFor } from "@/platform/http";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -13,7 +13,7 @@ export function GET(req: Request) {
     const q = (url.searchParams.get("q") ?? "").toLowerCase().trim();
     const limit = Math.min(200, Number(url.searchParams.get("limit") ?? 50));
     const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0));
-    return (await getEngine()).store.read((d) => {
+    return (await engineFor(req, "read")).store.read((d) => {
       let rows = d.leads;
       if (stage && LEAD_STAGES.includes(stage)) rows = rows.filter((l) => l.stage === stage);
       if (q) rows = rows.filter((l) => `${l.company} ${l.contact} ${l.email ?? ""} ${l.sector} ${l.city}`.toLowerCase().includes(q));

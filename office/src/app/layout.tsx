@@ -1,10 +1,12 @@
 import type { Metadata, Viewport } from "next";
 
+import { BRAND } from "@/lib/brand";
+
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Oficina Virtual Autónoma",
-  description: "Centro de operaciones de agentes de IA: captación, outreach, llamadas y agendado 24/7.",
+  title: BRAND.name,
+  description: BRAND.tagline,
 };
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#080c14" };

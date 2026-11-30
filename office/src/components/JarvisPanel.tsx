@@ -150,7 +150,7 @@ export function JarvisPanel({ snap }: { snap: LiveSnapshot }) {
           </div>
           <div>
             <div className="text-sm font-semibold tracking-wide">JARVIS</div>
-            <div className="text-[11px] text-muted">{snap.jarvis.mode === "live" ? "Claude · modo real" : "simulación · intérprete local"}</div>
+            <div className="text-[11px] text-muted">{snap.jarvis.mode === "live" ? "Claude · modo real" : snap.mode === "live" ? "intérprete local · conecta la IA para conversar con Claude" : "simulación · intérprete local"}</div>
           </div>
         </div>
         <div className="flex gap-1">

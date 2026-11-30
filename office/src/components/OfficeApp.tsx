@@ -38,6 +38,12 @@ export function OfficeApp() {
     <div className="min-h-dvh">
       <TopBar snap={snap} connected={connected} filters={filters} setFilters={setFilters}
         onOpenBrain={() => setModal("brain")} onOpenVault={() => setModal("vault")} onOpenAutonomy={() => setModal("autonomy")} onOpenBusiness={() => setModal("business")} />
+      {snap.mode === "live" && snap.connectors.some((c) => c.mode === "off" && c.id !== "crm") && (
+        <div className="mx-auto mt-3 flex max-w-[1600px] flex-wrap items-center gap-2 rounded-xl border border-needs/40 bg-needs/10 px-4 py-2 text-sm text-needs" role="status" data-testid="disconnected-banner">
+          <span>Sin conectar: {snap.connectors.filter((c) => c.mode === "off" && c.id !== "crm").map((c) => c.label).join(", ")}. Los agentes que los necesitan esperan; no se simula nada.</span>
+          <a href="/app/settings?tab=connections" className="font-semibold underline">Conectar canales</a>
+        </div>
+      )}
 
       <main className="mx-auto grid max-w-[1600px] gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_400px]">
         <section className="rounded-2xl border border-line bg-panel p-2">

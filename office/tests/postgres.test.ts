@@ -119,3 +119,38 @@ describe.skipIf(!URL)("PostgresAdapter (base de datos real)", () => {
     expect(reloaded).not.toContain(entry.id);
   });
 });
+
+describe.skipIf(!URL)("multiempresa en PostgreSQL", () => {
+  it("cada espacio en su propio esquema: datos aislados y baja completa", async () => {
+    const { PostgresAdapter: PA } = await import("@/db/adapters");
+    const a = new PA(URL!, "ws_prueba_a");
+    const b = new PA(URL!, "ws_prueba_b");
+    await a.drop().catch(() => undefined); await b.drop().catch(() => undefined);
+    const ea = new Engine({ adapter: new PA(URL!, "ws_prueba_a"), connectors: buildConnectors(), rng: createRng(1), mode: "simulation" });
+    await ea.runTicks(40);
+    const leadsA = await ea.store.read((d) => d.leads.length);
+    expect(leadsA).toBeGreaterThan(0);
+    // B no ve nada de A
+    expect(await b.load()).toBeNull();
+    expect((await a.load())?.leads?.length).toBe(leadsA);
+    await a.drop();
+    expect(await new PA(URL!, "ws_prueba_a").load()).toBeNull();
+    await b.drop();
+    await a.close(); await b.close();
+    expect(() => new PA(URL!, "ws_malo; DROP TABLE x")).toThrow(/Esquema no válido/);
+  }, 60_000);
+
+  it("la plataforma (usuarios, espacios, credenciales cifradas) persiste en PostgreSQL", async () => {
+    const { PostgresPlatformPersistence, PlatformStore } = await import("@/platform/store");
+    const { Platform } = await import("@/platform/service");
+    process.env.PLATFORM_SECRET = "p".repeat(40);
+    const p1 = new Platform(new PlatformStore(new PostgresPlatformPersistence(URL!)));
+    const email = `pg${Date.now()}@empresa.test`;
+    const r = await p1.signup({ email, name: "Ana Pg", password: "clave-segura-1", company: "PG SL", kind: "live" });
+    const ctx = await p1.access((await p1.session(r.token))!, null, "configure");
+    await p1.saveCredentials(ctx, { emailWebhookUrl: "https://n8n.empresa.es/email", outboundToken: "secreto-123456" });
+    const p2 = new Platform(new PlatformStore(new PostgresPlatformPersistence(URL!)));
+    expect(await p2.session(r.token)).not.toBeNull();
+    expect((await p2.credentials(r.workspace.id)).outboundToken).toBe("secreto-123456");
+  }, 60_000);
+});

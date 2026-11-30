@@ -175,3 +175,59 @@ def test_failed_creation_keeps_approval_pending_and_panel_shows_summary(tmp_path
         assert any(d["id"] == r["approval_id"] for d in st["decisions"])  # sigue pendiente
         # Rechazar sí se registra
         assert c.post(f"/office/decisions/{r['approval_id']}", auth=("admin", "pw"), json={"approve": False}).status_code == 200
+
+
+# ------------------------------------------------------------------ modo plataforma (multiempresa, sin estado)
+
+def _tenant_account():
+    acc = json.loads((meta_ads.SAMPLE_DIR / "account_sample.json").read_text())
+    acc.update(ad_account_id="act_1", page_id="111222333", lead_gen_form_id="987654321",
+               offer=json.loads((meta_ads.MODULE_DIR / "templates" / "oferta-hormozi.json").read_text()))
+    return acc
+
+
+def test_tenant_endpoints_plan_and_create_paused(monkeypatch):
+    with FakeGraph() as g:
+        monkeypatch.setattr(meta_ads, "client_factory", lambda **kw: MetaAdsClient(
+            access_token="TEST_TOKEN", base_url=g.url, sleep=lambda s: None, api_version="v24.0", **kw))
+        acc = _tenant_account()
+        T = {**H, "X-Meta-Token": "TOKEN_EMPRESA"}
+        with TestClient(app) as c:
+            assert c.get("/api/meta-ads/health").status_code == 401
+            assert c.get("/api/meta-ads/health", headers=H).json()["ok"] is True
+            # Sin token de la empresa o con autopiloto en la cuenta: rechazado
+            assert c.post("/api/meta-ads/t/plan-campaign", headers=H, json={"account": acc, "brief": BRIEF}).status_code == 422
+            bad = {**acc, "autopilot": {"enabled": True}}
+            assert c.post("/api/meta-ads/t/plan-campaign", headers=T, json={"account": bad, "brief": BRIEF}).status_code == 422
+            # Análisis descargando de la API (Graph falsa)
+            a = c.post("/api/meta-ads/t/analyze", headers=T, json={"account": acc, "last_days": 7}).json()
+            assert a["demo"] is False and "decisions" in a["summary"]
+            # Plan: listo y sellado; nada escrito en Meta
+            p = c.post("/api/meta-ads/t/plan-campaign", headers=T, json={"account": acc, "brief": BRIEF}).json()
+            assert p["status"] == "LISTO", p
+            assert g.posts == []
+            # Spec manipulado: no se ejecuta
+            tampered = {**p["spec"], "meta": {**p["spec"]["meta"], "approved_budget_daily": 9999}}
+            r = c.post("/api/meta-ads/t/create", headers=T, json={"account": acc, "spec": tampered, "spec_hash": p["spec_hash"], "approved_by": "ana"})
+            assert r.status_code == 422 and g.posts == []
+            # El spec aprobado se crea todo EN PAUSA (los creativos sin asset quedan como aviso)
+            r = c.post("/api/meta-ads/t/create", headers=T, json={"account": acc, "spec": p["spec"], "spec_hash": p["spec_hash"], "approved_by": "ana"})
+            assert r.status_code == 200, r.text
+            assert g.posts and all(x["params"].get("status", "PAUSED") == "PAUSED" for x in g.posts)
+            # Sin quién aprobó: rechazado
+            assert c.post("/api/meta-ads/t/create", headers=T, json={"account": acc, "spec": p["spec"], "spec_hash": p["spec_hash"]}).status_code == 422
+
+
+def test_tenant_plan_blocked_explains_missing():
+    acc = json.loads((meta_ads.SAMPLE_DIR / "account_sample.json").read_text())
+    acc["ad_account_id"] = "act_2"
+    r = meta_ads.tenant_plan_campaign(meta_ads.Tenant(acc, "tok"), BRIEF)
+    assert r["status"] == "BLOQUEADO" and "spec" not in r
+    assert any("page_id" in m for m in r["missing"])
+
+
+def test_tenant_uses_its_own_token():
+    acc = _tenant_account()
+    t = meta_ads.tools(None, meta_ads.Tenant(acc, "TOKEN_DE_ESTA_EMPRESA"))
+    assert t.client_factory(dry_run=True).token == "TOKEN_DE_ESTA_EMPRESA"
+    assert str(t.reports_dir).endswith("tenants/act_1")

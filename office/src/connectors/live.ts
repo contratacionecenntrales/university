@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import type {
   CalendarConnector, CallResult, CrmConnector, EnrichmentConnector, LeadSourceConnector, LlmConnector, LlmRequest,
-  MessagingConnector, MetaAdsAnalysis, MetaAdsBrief, MetaAdsCampaignRequest, MetaAdsConnector, RawLead, VoiceConnector,
+  MessagingConnector, MetaAdsAnalysis, MetaAdsBrief, MetaAdsCampaignRequest, MetaAdsConnector, MetaAdsCreateResult, MetaAdsPlan, RawLead, VoiceConnector,
 } from "./types";
 
 const live = (id: string, label: string, detail: string) => ({ id, label, mode: "live" as const, detail });
@@ -16,10 +16,11 @@ const PRICE_IN = 4, PRICE_OUT = 20;
 
 export class AnthropicLlm implements LlmConnector {
   constructor(
-    private readonly model = process.env.ANTHROPIC_MODEL ?? "claude-opus-5-5",
-    private readonly client: Anthropic = new Anthropic(), // ANTHROPIC_API_KEY desde el entorno
+    readonly model = process.env.ANTHROPIC_MODEL ?? "claude-opus-5-5",
+    readonly client: Anthropic = new Anthropic(), // ANTHROPIC_API_KEY desde el entorno (o la del espacio de trabajo)
+    private readonly label = "LLM (Claude)",
   ) {}
-  status() { return live("llm", "LLM (Claude)", this.model); }
+  status() { return live("llm", this.label, this.model); }
 
   async complete<T>(req: LlmRequest<T>) {
     const response = await this.client.beta.messages.parse({
@@ -61,8 +62,9 @@ const SendSchema = z.object({ status: z.enum(["delivered", "bounced", "queued"])
 const BookSchema = z.object({ booked: z.boolean().optional(), slot: z.string().nullish() });
 
 /** POST JSON a un webhook (n8n, Make, Zapier o un endpoint propio). */
-async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const token = process.env.WEBHOOK_TOKEN; // se lee en cada llamada (no al cargar el módulo)
+async function postJson<T>(url: string, body: unknown, workspaceToken?: string): Promise<T> {
+  // Token del espacio de trabajo o, en instalaciones de una sola empresa, WEBHOOK_TOKEN (se lee en cada llamada)
+  const token = workspaceToken ?? process.env.WEBHOOK_TOKEN;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -76,10 +78,10 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 
 export class WebhookLeadSource implements LeadSourceConnector {
-  constructor(private readonly url: string) {}
+  constructor(private readonly url: string, private readonly token?: string) {}
   status() { return live("leads", "Fuentes de leads", `Webhook ${host(this.url)}`); }
   async fetch(source: string, max: number) {
-    const r = await postJson<{ leads?: unknown[] }>(this.url, { source, max });
+    const r = await postJson<{ leads?: unknown[] }>(this.url, { source, max }, this.token);
     const leads: RawLead[] = [];
     for (const raw of Array.isArray(r.leads) ? r.leads.slice(0, max) : []) {
       const p = RawLeadSchema.safeParse(raw);
@@ -90,10 +92,10 @@ export class WebhookLeadSource implements LeadSourceConnector {
 }
 
 export class WebhookEnrichment implements EnrichmentConnector {
-  constructor(private readonly url: string) {}
+  constructor(private readonly url: string, private readonly token?: string) {}
   status() { return live("enrichment", "Enriquecimiento", `Webhook ${host(this.url)}`); }
   async enrich(lead: Parameters<EnrichmentConnector["enrich"]>[0]) {
-    const r = EnrichSchema.parse(await postJson(this.url, { company: lead.company, website: lead.metadata.website, city: lead.city }));
+    const r = EnrichSchema.parse(await postJson(this.url, { company: lead.company, website: lead.metadata.website, city: lead.city }, this.token));
     return { found: r.found ?? Boolean(r.email || r.phone), contact: r.contact, email: r.email ?? lead.email,
       phone: r.phone ?? lead.phone, employees: r.employees ?? lead.employees, tokens: 0, costUsd: r.costUsd ?? 0 };
   }
@@ -101,39 +103,39 @@ export class WebhookEnrichment implements EnrichmentConnector {
 
 /** El envío real lo hace n8n (SMTP, Resend, WhatsApp Business...). Respuestas y rebotes vuelven por webhook. */
 export class WebhookMessaging implements MessagingConnector {
-  constructor(private readonly channel: "email" | "whatsapp", private readonly url: string) {}
+  constructor(private readonly channel: "email" | "whatsapp", private readonly url: string, private readonly token?: string) {}
   status() { return live(this.channel, this.channel === "email" ? "Email" : "WhatsApp", `Webhook ${host(this.url)}`); }
   async send(msg: Parameters<MessagingConnector["send"]>[0]) {
-    const r = SendSchema.parse(await postJson(this.url, { channel: this.channel, ...msg }));
+    const r = SendSchema.parse(await postJson(this.url, { channel: this.channel, ...msg }, this.token));
     return { status: r.status ?? "queued", tokens: 0, costUsd: r.costUsd ?? 0 };
   }
 }
 
 /** Proveedor de voz (Vapi, Retell, Bland, Twilio...) vía webhook. El resultado llega a /api/webhooks/call. */
 export class WebhookVoice implements VoiceConnector {
-  constructor(private readonly url: string) {}
+  constructor(private readonly url: string, private readonly token?: string) {}
   status() { return live("voice", "Voz / telefonía", `Webhook ${host(this.url)}`); }
   async call(lead: Parameters<VoiceConnector["call"]>[0], script: string): Promise<CallResult> {
-    await postJson(this.url, { leadId: lead.id, phone: lead.phone, contact: lead.contact, company: lead.company, script });
+    await postJson(this.url, { leadId: lead.id, phone: lead.phone, contact: lead.contact, company: lead.company, script }, this.token);
     return { outcome: "queued", durationSec: 0, tokens: 0, costUsd: 0 };
   }
 }
 
 export class WebhookCalendar implements CalendarConnector {
-  constructor(private readonly url: string) {}
+  constructor(private readonly url: string, private readonly token?: string) {}
   status() { return live("calendar", "Calendario", `Webhook ${host(this.url)}`); }
   async book(lead: Parameters<CalendarConnector["book"]>[0]) {
     const r = BookSchema.parse(await postJson(this.url,
-      { leadId: lead.id, email: lead.email, contact: lead.contact, company: lead.company }));
+      { leadId: lead.id, email: lead.email, contact: lead.contact, company: lead.company }, this.token));
     return { booked: Boolean(r.booked), slot: r.slot ?? null, tokens: 0, costUsd: 0 };
   }
 }
 
 export class WebhookCrm implements CrmConnector {
-  constructor(private readonly url: string) {}
+  constructor(private readonly url: string, private readonly token?: string) {}
   status() { return live("crm", "CRM / webhooks", `Webhook ${host(this.url)}`); }
   async push(event: Parameters<CrmConnector["push"]>[0], lead: Parameters<CrmConnector["push"]>[1]) {
-    await postJson(this.url, { event, lead });
+    await postJson(this.url, { event, lead }, this.token);
   }
 }
 
@@ -161,14 +163,22 @@ export class AgencyBackendCrm implements CrmConnector {
 
 /** Meta Ads a través del backend Python (módulo modules/meta-ads-agency). Solo lee y ENCOLA campañas en pausa. */
 export class AgencyMetaAds implements MetaAdsConnector {
-  constructor(private readonly baseUrl: string, private readonly apiKey: string) {}
-  status() { return live("metaads", "Meta Ads (módulo agencia)", host(this.baseUrl)); }
+  /**
+   * @param tenant modo multiempresa: la cuenta y el token de Meta de ESTA empresa viajan en cada petición
+   *               (el servicio Python no guarda nada) y la aprobación vive en la bandeja de decisiones de la empresa.
+   */
+  constructor(private readonly baseUrl: string, private readonly apiKey: string,
+    private readonly tenant?: { token: string; account: Record<string, unknown> }) {}
+  status() {
+    const name = this.tenant ? String(this.tenant.account.account_name ?? this.tenant.account.ad_account_id ?? "") : "";
+    return live("metaads", "Meta Ads", name ? `${name} · ${host(this.baseUrl)}` : host(this.baseUrl));
+  }
 
   private async call<T>(path: string, body: unknown): Promise<T> {
     const res = await fetch(`${this.baseUrl.replace(/\/$/, "")}/api/meta-ads/${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-API-Key": this.apiKey },
-      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", "X-API-Key": this.apiKey, ...(this.tenant ? { "X-Meta-Token": this.tenant.token } : {}) },
+      body: JSON.stringify(this.tenant ? { ...(body as object), account: this.tenant.account } : body),
       signal: AbortSignal.timeout(120_000),
     });
     const text = await res.text();
@@ -180,7 +190,23 @@ export class AgencyMetaAds implements MetaAdsConnector {
     return JSON.parse(text) as T;
   }
 
-  analyze() { return this.call<MetaAdsAnalysis>("analyze", {}); }
+  get platformMode() { return !!this.tenant; }
+
+  analyze() { return this.call<MetaAdsAnalysis>(this.tenant ? "t/analyze" : "analyze", {}); }
+
+  private brief(b: MetaAdsBrief) {
+    return { business_type: "leads", country: "ES", currency: "EUR", gross_margin: 0.6, has_history: false, ...b };
+  }
+
+  async planCampaign(brief: MetaAdsBrief): Promise<MetaAdsPlan> {
+    if (!this.tenant) throw new Error("Solo disponible en modo plataforma");
+    return this.call<MetaAdsPlan>("t/plan-campaign", { brief: this.brief(brief) });
+  }
+
+  async createApproved(spec: Record<string, unknown>, specHash: string, approvedBy: string): Promise<MetaAdsCreateResult> {
+    if (!this.tenant) throw new Error("Solo disponible en modo plataforma");
+    return this.call<MetaAdsCreateResult>("t/create", { spec, spec_hash: specHash, approved_by: approvedBy });
+  }
 
   requestCampaign(brief: MetaAdsBrief) {
     return this.call<MetaAdsCampaignRequest>("campaign-request", {

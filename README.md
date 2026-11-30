@@ -21,6 +21,14 @@ marketing/auditorías y oficinas virtuales.
                PANEL (aprobaciones + KPIs + "Pregunta a Jarvis")  ·  n8n (cron, webhooks, IMAP)
 ```
 
+## Plataforma SaaS multiempresa — `office/`
+
+Producto listo para vender a empresas: web comercial, alta con prueba de 14 días, un espacio de datos
+por empresa (real o de demostración), equipo con roles, conexiones cifradas, facturación con Stripe,
+consola de plataforma, auditoría y RGPD. Detalles en [`office/README.md`](office/README.md#plataforma-saas-multiempresa-para-vender-a-empresas).
+
+![Web comercial](docs/saas-landing.png)
+
 ## Oficina Virtual Autónoma (Next.js) — `office/`
 
 Aplicación independiente en Next.js + TypeScript + Tailwind, con 17 agentes, Shared Brain, Director,

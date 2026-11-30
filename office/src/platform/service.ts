@@ -1,0 +1,583 @@
+// Lógica de la plataforma: alta, acceso, espacios de trabajo, equipo, credenciales, auditoría y superadministración.
+import type { WorkspaceCredentials } from "@/connectors";
+
+import { DUMMY_HASH, decryptJson, encryptJson, hashPassword, mask, newId, newToken, passwordProblem, safeEqual, sha256, verifyPassword } from "./crypto";
+import { PLANS, TRIAL_DAYS, workspaceUsable } from "./plans";
+import { PlatformStore } from "./store";
+import {
+  ROLE_PERMISSIONS, publicUser, type AuditEntry, type Invite, type Membership, type Permission, type PlanId, type PlatformData,
+  type PublicUser, type Role, type Session, type SubscriptionStatus, type User, type Workspace, type WorkspaceKind,
+} from "./types";
+
+export class PlatformError extends Error {
+  constructor(message: string, readonly status: 400 | 401 | 402 | 403 | 404 | 409 | 429 = 400) {
+    super(message);
+    this.name = "PlatformError";
+  }
+}
+
+const SESSION_DAYS = 30;
+const INVITE_DAYS = 7;
+const DAY = 86_400_000;
+const nowIso = () => new Date().toISOString();
+const normEmail = (e: string) => e.trim().toLowerCase();
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** Emails con acceso de superadministrador (consola de la plataforma). */
+function isSuperAdminEmail(email: string): boolean {
+  return (process.env.PLATFORM_ADMIN_EMAILS ?? "").split(",").map(normEmail).filter(Boolean).includes(normEmail(email));
+}
+
+// ------------------------------------------------------------------ límite de intentos (en memoria)
+
+class RateLimiter {
+  private hits = new Map<string, number[]>();
+  constructor(private readonly max: number, private readonly windowMs: number) {}
+  /** Registra un intento; devuelve false si se ha superado el límite. */
+  hit(key: string): boolean {
+    const now = Date.now();
+    const arr = (this.hits.get(key) ?? []).filter((t) => now - t < this.windowMs);
+    arr.push(now);
+    this.hits.set(key, arr);
+    if (this.hits.size > 50_000) this.hits.clear(); // protección de memoria
+    return arr.length <= this.max;
+  }
+  reset(key: string) { this.hits.delete(key); }
+}
+
+export interface AccessContext {
+  user: PublicUser;
+  workspace: Workspace;
+  role: Role;
+  session: Session;
+}
+
+export interface RequestMeta { ip?: string | null; userAgent?: string | null }
+
+export class Platform {
+  readonly store: PlatformStore;
+  private loginLimiter = new RateLimiter(10, 15 * 60_000);
+  private signupLimiter = new RateLimiter(20, 60 * 60_000);
+
+  constructor(store = new PlatformStore()) { this.store = store; }
+
+  // ================================================================ alta y acceso
+
+  async signup(input: { email: string; name: string; password: string; company?: string; kind?: WorkspaceKind; inviteToken?: string }, meta: RequestMeta = {}) {
+    const email = normEmail(input.email);
+    if (!EMAIL_RE.test(email) || email.length > 200) throw new PlatformError("Email no válido");
+    const name = input.name.trim().slice(0, 120);
+    if (name.length < 2) throw new PlatformError("Indica tu nombre");
+    const pwProblem = passwordProblem(input.password);
+    if (pwProblem) throw new PlatformError(pwProblem);
+    if (!this.signupLimiter.hit(`ip:${meta.ip ?? "?"}`)) throw new PlatformError("Demasiados registros desde esta conexión. Inténtalo más tarde.", 429);
+    const passwordHash = await hashPassword(input.password);
+    return this.store.mutate((d) => {
+      if (d.users.some((u) => u.email === email)) throw new PlatformError("Ya existe una cuenta con ese email: inicia sesión", 409);
+      const user: User = { id: newId("u"), email, name, passwordHash, createdAt: nowIso(), lastLoginAt: nowIso(),
+        superAdmin: isSuperAdminEmail(email), disabled: false };
+      d.users.push(user);
+      let workspace: Workspace | null = null;
+      if (input.inviteToken) {
+        workspace = acceptInviteIn(d, input.inviteToken, user);
+      } else {
+        const company = (input.company ?? "").trim();
+        if (company.length < 2) throw new PlatformError("Indica el nombre de tu empresa");
+        workspace = createWorkspaceIn(d, user.id, company, input.kind ?? "live");
+      }
+      const token = createSessionIn(d, user.id, workspace.id, meta);
+      audit(d, { workspaceId: workspace.id, userId: user.id, action: "auth.signup", ip: meta.ip });
+      return { user: publicUser(user), workspace, token };
+    });
+  }
+
+  async login(input: { email: string; password: string }, meta: RequestMeta = {}) {
+    const email = normEmail(input.email);
+    const key = `${email}|${meta.ip ?? "?"}`;
+    if (!this.loginLimiter.hit(key) || !this.loginLimiter.hit(`ip:${meta.ip ?? "?"}`)) {
+      throw new PlatformError("Demasiados intentos. Espera unos minutos.", 429);
+    }
+    const user = await this.store.read((d) => d.users.find((u) => u.email === email) ?? null);
+    const ok = await verifyPassword(input.password, user?.passwordHash ?? DUMMY_HASH);
+    if (!user || !ok) throw new PlatformError("Email o contraseña incorrectos", 401);
+    if (user.disabled) throw new PlatformError("Cuenta desactivada. Contacta con soporte.", 403);
+    this.loginLimiter.reset(key);
+    return this.store.mutate((d) => {
+      const u = d.users.find((x) => x.id === user.id)!;
+      u.lastLoginAt = nowIso();
+      if (isSuperAdminEmail(u.email)) u.superAdmin = true;
+      const ws = d.memberships.find((m) => m.userId === u.id)?.workspaceId ?? null;
+      const token = createSessionIn(d, u.id, ws, meta);
+      audit(d, { workspaceId: ws, userId: u.id, action: "auth.login", ip: meta.ip });
+      return { user: publicUser(u), token };
+    });
+  }
+
+  async logout(token: string) {
+    const id = sha256(token);
+    await this.store.mutate((d) => { d.sessions = d.sessions.filter((s) => s.id !== id); });
+  }
+
+  /** Sesión válida a partir del token de la cookie (o null). Renueva lastSeen como mucho cada 5 minutos. */
+  async session(token: string | undefined | null): Promise<{ session: Session; user: PublicUser } | null> {
+    if (!token || token.length > 200) return null;
+    const id = sha256(token);
+    const found = await this.store.read((d) => {
+      const s = d.sessions.find((x) => x.id === id);
+      const u = s ? d.users.find((x) => x.id === s.userId) : undefined;
+      return s && u ? { s, u } : null;
+    });
+    if (!found || found.u.disabled || new Date(found.s.expiresAt) < new Date()) return null;
+    if (Date.now() - new Date(found.s.lastSeenAt).getTime() > 5 * 60_000) {
+      await this.store.mutate((d) => {
+        const s = d.sessions.find((x) => x.id === id);
+        if (s) s.lastSeenAt = nowIso();
+        // Limpieza de sesiones caducadas
+        const now = new Date();
+        d.sessions = d.sessions.filter((x) => new Date(x.expiresAt) > now);
+      });
+    }
+    return { session: found.s, user: publicUser(found.u) };
+  }
+
+  async changePassword(userId: string, current: string, next: string, keepSessionId: string) {
+    const problem = passwordProblem(next);
+    if (problem) throw new PlatformError(problem);
+    const user = await this.store.read((d) => d.users.find((u) => u.id === userId)!);
+    if (!(await verifyPassword(current, user.passwordHash))) throw new PlatformError("La contraseña actual no es correcta", 401);
+    const hash = await hashPassword(next);
+    await this.store.mutate((d) => {
+      d.users.find((u) => u.id === userId)!.passwordHash = hash;
+      // Cierra el resto de sesiones abiertas
+      d.sessions = d.sessions.filter((s) => s.userId !== userId || s.id === keepSessionId);
+      audit(d, { workspaceId: null, userId, action: "auth.password_changed" });
+    });
+  }
+
+  // ================================================================ espacios de trabajo
+
+  async workspacesOf(userId: string): Promise<{ workspace: Workspace; role: Role }[]> {
+    return this.store.read((d) => d.memberships.filter((m) => m.userId === userId)
+      .map((m) => ({ workspace: d.workspaces.find((w) => w.id === m.workspaceId)!, role: m.role }))
+      .filter((x) => x.workspace));
+  }
+
+  async createWorkspace(userId: string, name: string, kind: WorkspaceKind) {
+    return this.store.mutate((d) => {
+      const n = name.trim();
+      if (n.length < 2) throw new PlatformError("Indica un nombre");
+      const owned = d.memberships.filter((m) => m.userId === userId && m.role === "owner").length;
+      if (owned >= 20) throw new PlatformError("Has alcanzado el máximo de espacios por cuenta", 409);
+      const w = createWorkspaceIn(d, userId, n, kind);
+      audit(d, { workspaceId: w.id, userId, action: "workspace.created", detail: { kind } });
+      return w;
+    });
+  }
+
+  /** Acceso del usuario a un espacio con un permiso concreto. Los superadministradores entran como soporte (auditado). */
+  async access(sessionInfo: { session: Session; user: PublicUser }, workspaceId: string | null, perm: Permission): Promise<AccessContext> {
+    const wsId = workspaceId ?? sessionInfo.session.workspaceId
+      ?? await this.store.read((d) => d.memberships.find((m) => m.userId === sessionInfo.user.id)?.workspaceId ?? null);
+    if (!wsId) throw new PlatformError("Crea o elige un espacio de trabajo", 404);
+    const found = await this.store.read((d) => ({
+      w: d.workspaces.find((x) => x.id === wsId) ?? null,
+      m: d.memberships.find((x) => x.workspaceId === wsId && x.userId === sessionInfo.user.id) ?? null,
+    }));
+    if (!found.w) throw new PlatformError("Espacio de trabajo no encontrado", 404);
+    let role = found.m?.role ?? null;
+    if (!role && sessionInfo.user.superAdmin) role = "admin"; // soporte de plataforma
+    if (!role) throw new PlatformError("Espacio de trabajo no encontrado", 404); // no se revela que existe
+    if (!ROLE_PERMISSIONS[role].includes(perm)) throw new PlatformError("Tu rol no permite esta acción", 403);
+    if (perm !== "read" && perm !== "billing" && perm !== "owner") {
+      const u = workspaceUsable(found.w);
+      if (!u.ok) throw new PlatformError(u.reason!, 402);
+    }
+    return { user: sessionInfo.user, workspace: found.w, role, session: sessionInfo.session };
+  }
+
+  async switchWorkspace(sessionId: string, userId: string, workspaceId: string, superAdmin = false) {
+    await this.store.mutate((d) => {
+      const member = d.memberships.some((m) => m.userId === userId && m.workspaceId === workspaceId);
+      if (!member && !(superAdmin && d.workspaces.some((w) => w.id === workspaceId))) throw new PlatformError("Espacio de trabajo no encontrado", 404);
+      const s = d.sessions.find((x) => x.id === sessionId);
+      if (s) s.workspaceId = workspaceId;
+      if (!member) audit(d, { workspaceId, userId, action: "support.access" });
+    });
+  }
+
+  async updateWorkspace(ctx: AccessContext, patch: { name?: string; profile?: Workspace["profile"]; onboardingDone?: boolean }) {
+    return this.store.mutate((d) => {
+      const w = d.workspaces.find((x) => x.id === ctx.workspace.id)!;
+      if (patch.name !== undefined) {
+        const n = patch.name.trim();
+        if (n.length < 2 || n.length > 120) throw new PlatformError("Nombre no válido");
+        w.name = n;
+      }
+      if (patch.profile) w.profile = { ...w.profile, ...patch.profile };
+      if (patch.onboardingDone !== undefined) w.onboardingDone = patch.onboardingDone;
+      audit(d, { workspaceId: w.id, userId: ctx.user.id, action: "workspace.updated", detail: { fields: Object.keys(patch) } });
+      return w;
+    });
+  }
+
+  async rotateWebhookSecret(ctx: AccessContext) {
+    return this.store.mutate((d) => {
+      const w = d.workspaces.find((x) => x.id === ctx.workspace.id)!;
+      w.webhookSecret = newToken(24);
+      audit(d, { workspaceId: w.id, userId: ctx.user.id, action: "workspace.webhook_secret_rotated" });
+      return w.webhookSecret;
+    });
+  }
+
+  /** Comprueba el secreto de webhook de un espacio (tiempo constante). */
+  async verifyWebhook(workspaceId: string, secret: string | null): Promise<Workspace | null> {
+    const w = await this.store.read((d) => d.workspaces.find((x) => x.id === workspaceId) ?? null);
+    if (!w || !secret || !safeEqual(secret, w.webhookSecret)) return null;
+    return w;
+  }
+
+  async deleteWorkspace(ctx: AccessContext, confirmName: string) {
+    if (confirmName.trim() !== ctx.workspace.name) throw new PlatformError("Escribe el nombre exacto del espacio para confirmar");
+    await this.store.mutate((d) => {
+      const id = ctx.workspace.id;
+      d.workspaces = d.workspaces.filter((w) => w.id !== id);
+      d.memberships = d.memberships.filter((m) => m.workspaceId !== id);
+      d.invites = d.invites.filter((i) => i.workspaceId !== id);
+      delete d.credentials[id];
+      for (const s of d.sessions) if (s.workspaceId === id) s.workspaceId = d.memberships.find((m) => m.userId === s.userId)?.workspaceId ?? null;
+      audit(d, { workspaceId: id, userId: ctx.user.id, action: "workspace.deleted", detail: { name: ctx.workspace.name } });
+    });
+  }
+
+  // ================================================================ equipo
+
+  async members(workspaceId: string) {
+    return this.store.read((d) => ({
+      members: d.memberships.filter((m) => m.workspaceId === workspaceId).map((m) => {
+        const u = d.users.find((x) => x.id === m.userId)!;
+        return { userId: u.id, email: u.email, name: u.name, role: m.role, since: m.createdAt, lastLoginAt: u.lastLoginAt };
+      }),
+      invites: d.invites.filter((i) => i.workspaceId === workspaceId && !i.acceptedAt && new Date(i.expiresAt) > new Date())
+        .map((i) => ({ id: i.id, email: i.email, role: i.role, expiresAt: i.expiresAt })),
+    }));
+  }
+
+  /** Crea una invitación y devuelve el token (para el enlace). */
+  async invite(ctx: AccessContext, emailIn: string, role: Exclude<Role, "owner">) {
+    const email = normEmail(emailIn);
+    if (!EMAIL_RE.test(email)) throw new PlatformError("Email no válido");
+    if (role === "admin" && ctx.role !== "owner") throw new PlatformError("Solo el propietario puede invitar administradores", 403);
+    const token = newToken();
+    await this.store.mutate((d) => {
+      const w = d.workspaces.find((x) => x.id === ctx.workspace.id)!;
+      const members = d.memberships.filter((m) => m.workspaceId === w.id);
+      if (members.some((m) => d.users.find((u) => u.id === m.userId)?.email === email)) throw new PlatformError("Esa persona ya es miembro", 409);
+      const pending = d.invites.filter((i) => i.workspaceId === w.id && !i.acceptedAt && new Date(i.expiresAt) > new Date() && i.email !== email);
+      const seats = w.kind === "demo" ? 10 : PLANS[w.plan].seats;
+      if (members.length + pending.length >= seats) throw new PlatformError(`Tu plan permite ${seats} usuarios: amplíalo en Facturación`, 402);
+      d.invites = d.invites.filter((i) => !(i.workspaceId === w.id && i.email === email && !i.acceptedAt));
+      const inv: Invite = { id: sha256(token), workspaceId: w.id, email, role, invitedBy: ctx.user.id, createdAt: nowIso(),
+        expiresAt: new Date(Date.now() + INVITE_DAYS * DAY).toISOString(), acceptedAt: null };
+      d.invites.push(inv);
+      audit(d, { workspaceId: w.id, userId: ctx.user.id, action: "team.invited", detail: { email, role } });
+    });
+    return token;
+  }
+
+  async inviteInfo(token: string) {
+    return this.store.read((d) => {
+      const i = d.invites.find((x) => x.id === sha256(token));
+      if (!i || i.acceptedAt || new Date(i.expiresAt) < new Date()) return null;
+      const w = d.workspaces.find((x) => x.id === i.workspaceId);
+      return w ? { workspaceName: w.name, email: i.email, role: i.role, existingUser: d.users.some((u) => u.email === i.email) } : null;
+    });
+  }
+
+  async acceptInvite(token: string, userId: string, sessionId: string) {
+    return this.store.mutate((d) => {
+      const user = d.users.find((u) => u.id === userId)!;
+      const w = acceptInviteIn(d, token, user);
+      const s = d.sessions.find((x) => x.id === sessionId);
+      if (s) s.workspaceId = w.id;
+      return w;
+    });
+  }
+
+  async revokeInvite(ctx: AccessContext, inviteId: string) {
+    await this.store.mutate((d) => {
+      const before = d.invites.length;
+      d.invites = d.invites.filter((i) => !(i.id === inviteId && i.workspaceId === ctx.workspace.id));
+      if (d.invites.length === before) throw new PlatformError("Invitación no encontrada", 404);
+      audit(d, { workspaceId: ctx.workspace.id, userId: ctx.user.id, action: "team.invite_revoked" });
+    });
+  }
+
+  async setRole(ctx: AccessContext, userId: string, role: Role) {
+    await this.store.mutate((d) => {
+      const m = d.memberships.find((x) => x.workspaceId === ctx.workspace.id && x.userId === userId);
+      if (!m) throw new PlatformError("Miembro no encontrado", 404);
+      if ((role === "owner" || m.role === "owner") && ctx.role !== "owner") throw new PlatformError("Solo el propietario puede cambiar propietarios", 403);
+      if (m.role === "owner" && role !== "owner" && countOwners(d, ctx.workspace.id) <= 1) throw new PlatformError("Debe quedar al menos un propietario", 409);
+      m.role = role;
+      audit(d, { workspaceId: ctx.workspace.id, userId: ctx.user.id, action: "team.role_changed", detail: { userId, role } });
+    });
+  }
+
+  async removeMember(ctx: AccessContext, userId: string) {
+    await this.store.mutate((d) => {
+      const m = d.memberships.find((x) => x.workspaceId === ctx.workspace.id && x.userId === userId);
+      if (!m) throw new PlatformError("Miembro no encontrado", 404);
+      if (m.role === "owner" && ctx.role !== "owner") throw new PlatformError("Solo el propietario puede quitar a un propietario", 403);
+      if (m.role === "owner" && countOwners(d, ctx.workspace.id) <= 1) throw new PlatformError("Debe quedar al menos un propietario", 409);
+      d.memberships = d.memberships.filter((x) => x !== m);
+      for (const s of d.sessions) if (s.userId === userId && s.workspaceId === ctx.workspace.id) s.workspaceId = d.memberships.find((x) => x.userId === userId)?.workspaceId ?? null;
+      audit(d, { workspaceId: ctx.workspace.id, userId: ctx.user.id, action: "team.removed", detail: { userId } });
+    });
+  }
+
+  // ================================================================ credenciales de conexión
+
+  async credentials(workspaceId: string): Promise<WorkspaceCredentials> {
+    const blob = await this.store.read((d) => d.credentials[workspaceId] ?? null);
+    return blob ? decryptJson<WorkspaceCredentials>(blob) : {};
+  }
+
+  /** Vista para la interfaz: URLs visibles, secretos enmascarados. */
+  async credentialsView(workspaceId: string) {
+    const c = await this.credentials(workspaceId);
+    return {
+      ...c,
+      anthropicApiKey: mask(c.anthropicApiKey), outboundToken: mask(c.outboundToken),
+      metaAdsServiceKey: mask(c.metaAdsServiceKey), metaAccessToken: mask(c.metaAccessToken),
+    };
+  }
+
+  /** Guarda credenciales: los campos vacíos ("") se borran; los ausentes se conservan. */
+  async saveCredentials(ctx: AccessContext, patch: Partial<Record<keyof WorkspaceCredentials, unknown>>) {
+    if (ctx.workspace.kind === "demo") throw new PlatformError("Los espacios de demostración funcionan simulados: crea un espacio real para conectar tus canales", 409);
+    const plan = PLANS[ctx.workspace.plan];
+    const current = await this.credentials(ctx.workspace.id);
+    const next: WorkspaceCredentials = { ...current };
+    const urlKeys = ["leadsWebhookUrl", "enrichWebhookUrl", "emailWebhookUrl", "whatsappWebhookUrl", "voiceWebhookUrl", "calendarWebhookUrl", "crmWebhookUrl", "metaAdsServiceUrl"] as const;
+    const secretKeys = ["anthropicApiKey", "outboundToken", "metaAdsServiceKey", "metaAccessToken"] as const;
+    for (const k of urlKeys) {
+      if (!(k in patch)) continue;
+      const v = String(patch[k] ?? "").trim();
+      if (!v) { delete next[k]; continue; }
+      next[k] = validUrl(v, k);
+    }
+    for (const k of secretKeys) {
+      if (!(k in patch)) continue;
+      const v = String(patch[k] ?? "").trim();
+      if (!v) { delete next[k]; continue; }
+      if (v.startsWith("••••")) continue; // valor enmascarado sin cambios
+      if (v.length > 4000) throw new PlatformError(`${k}: demasiado largo`);
+      next[k] = v;
+    }
+    if ("metaAccount" in patch) {
+      const a = patch.metaAccount;
+      if (a === null || a === "") delete next.metaAccount;
+      else {
+        const acc = typeof a === "string" ? safeJson(a) : a;
+        if (!acc || typeof acc !== "object" || Array.isArray(acc)) throw new PlatformError("Cuenta de Meta: JSON no válido");
+        const id = String((acc as Record<string, unknown>).ad_account_id ?? "");
+        if (!/^act_\d+$/.test(id)) throw new PlatformError("Cuenta de Meta: ad_account_id debe tener el formato act_123…");
+        if ("autopilot" in (acc as object)) throw new PlatformError("La configuración del autopiloto de Meta solo se cambia en el servicio de la agencia");
+        next.metaAccount = acc as Record<string, unknown>;
+      }
+    }
+    // Canales incluidos en el plan
+    if (!plan.channels.whatsapp && next.whatsappWebhookUrl) throw new PlatformError(`WhatsApp no está incluido en el plan ${plan.name}`, 402);
+    if (!plan.channels.voice && next.voiceWebhookUrl) throw new PlatformError(`El agente de voz no está incluido en el plan ${plan.name}`, 402);
+    if (!plan.channels.metaAds && (next.metaAccessToken || next.metaAccount)) throw new PlatformError(`Meta Ads no está incluido en el plan ${plan.name}`, 402);
+    if (!plan.aiIncluded && !next.anthropicApiKey) { /* sin IA incluida: la empresa aporta su clave (aviso en la interfaz) */ }
+    await this.store.mutate((d) => {
+      d.credentials[ctx.workspace.id] = encryptJson(next);
+      const changed = [...urlKeys, ...secretKeys, "metaAccount" as const].filter((k) => k in patch);
+      audit(d, { workspaceId: ctx.workspace.id, userId: ctx.user.id, action: "connections.updated", detail: { fields: changed } });
+    });
+    return next;
+  }
+
+  // ================================================================ auditoría
+
+  async log(entry: Omit<AuditEntry, "id" | "at">) {
+    await this.store.mutate((d) => { audit(d, entry); });
+  }
+
+  async auditOf(workspaceId: string, limit = 100) {
+    return this.store.read((d) => {
+      const users = new Map(d.users.map((u) => [u.id, u.email]));
+      return d.audit.filter((a) => a.workspaceId === workspaceId).slice(-limit).reverse()
+        .map((a) => ({ ...a, user: a.userId ? users.get(a.userId) ?? "—" : "sistema" }));
+    });
+  }
+
+  // ================================================================ facturación (estado)
+
+  async setSubscription(workspaceId: string, patch: { plan?: PlanId; status?: SubscriptionStatus; trialEndsAt?: string | null;
+    billing?: Partial<Workspace["billing"]> }, actor: string | null, source: string) {
+    return this.store.mutate((d) => {
+      const w = d.workspaces.find((x) => x.id === workspaceId);
+      if (!w) throw new PlatformError("Espacio de trabajo no encontrado", 404);
+      if (patch.plan) w.plan = patch.plan;
+      if (patch.status) w.status = patch.status;
+      if (patch.trialEndsAt !== undefined) w.trialEndsAt = patch.trialEndsAt;
+      if (patch.billing) w.billing = { ...w.billing, ...patch.billing };
+      audit(d, { workspaceId, userId: actor, action: "billing.updated", detail: { ...patch, source } as Record<string, unknown> });
+      return w;
+    });
+  }
+
+  async markStripeEvent(id: string): Promise<boolean> {
+    return this.store.mutate((d) => {
+      if (d.stripeEvents.includes(id)) return false;
+      d.stripeEvents.push(id);
+      if (d.stripeEvents.length > 2000) d.stripeEvents.splice(0, d.stripeEvents.length - 2000);
+      return true;
+    });
+  }
+
+  async workspaceByStripe(customerId: string | null, subscriptionId: string | null) {
+    return this.store.read((d) => d.workspaces.find((w) => (subscriptionId && w.billing.stripeSubscriptionId === subscriptionId)
+      || (customerId && w.billing.stripeCustomerId === customerId)) ?? null);
+  }
+
+  // ================================================================ superadministración
+
+  async overview() {
+    return this.store.read((d) => {
+      const live = d.workspaces.filter((w) => w.kind === "live");
+      const paying = live.filter((w) => w.status === "active" && !w.suspended);
+      return {
+        users: d.users.length,
+        workspaces: d.workspaces.length,
+        live: live.length,
+        demo: d.workspaces.length - live.length,
+        trialing: live.filter((w) => w.status === "trialing").length,
+        paying: paying.length,
+        mrrEur: paying.reduce((a, w) => a + PLANS[w.plan].priceEur, 0),
+        list: d.workspaces.map((w) => {
+          const owner = d.memberships.find((m) => m.workspaceId === w.id && m.role === "owner");
+          return { id: w.id, name: w.name, kind: w.kind, plan: w.plan, status: w.status, suspended: w.suspended, trialEndsAt: w.trialEndsAt,
+            createdAt: w.createdAt, members: d.memberships.filter((m) => m.workspaceId === w.id).length,
+            owner: owner ? d.users.find((u) => u.id === owner.userId)?.email ?? null : null };
+        }).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      };
+    });
+  }
+
+  async suspend(adminId: string, workspaceId: string, suspended: boolean) {
+    return this.store.mutate((d) => {
+      const w = d.workspaces.find((x) => x.id === workspaceId);
+      if (!w) throw new PlatformError("Espacio de trabajo no encontrado", 404);
+      w.suspended = suspended;
+      audit(d, { workspaceId, userId: adminId, action: suspended ? "admin.suspended" : "admin.reactivated" });
+      return w;
+    });
+  }
+
+  /** Datos de un espacio para exportación (RGPD): sin secretos. */
+  async exportWorkspaceMeta(workspaceId: string) {
+    return this.store.read((d) => ({
+      workspace: (({ webhookSecret: _s, ...w }) => w)(d.workspaces.find((w) => w.id === workspaceId)!),
+      members: d.memberships.filter((m) => m.workspaceId === workspaceId).map((m) => ({ ...m, email: d.users.find((u) => u.id === m.userId)?.email })),
+      audit: d.audit.filter((a) => a.workspaceId === workspaceId),
+    }));
+  }
+}
+
+// ------------------------------------------------------------------ utilidades internas (dentro de mutate)
+
+function createWorkspaceIn(d: PlatformData, userId: string, name: string, kind: WorkspaceKind): Workspace {
+  const w: Workspace = {
+    id: newId("w"), name: name.slice(0, 120), kind, plan: "growth", status: kind === "demo" ? "active" : "trialing",
+    trialEndsAt: kind === "demo" ? null : new Date(Date.now() + TRIAL_DAYS * DAY).toISOString(),
+    suspended: false, createdAt: nowIso(), createdBy: userId, webhookSecret: newToken(24), profile: {},
+    onboardingDone: kind === "demo", billing: {},
+  };
+  d.workspaces.push(w);
+  const m: Membership = { workspaceId: w.id, userId, role: "owner", createdAt: nowIso() };
+  d.memberships.push(m);
+  return w;
+}
+
+function createSessionIn(d: PlatformData, userId: string, workspaceId: string | null, meta: RequestMeta): string {
+  const token = newToken();
+  const now = new Date();
+  d.sessions.push({ id: sha256(token), userId, workspaceId, createdAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + SESSION_DAYS * DAY).toISOString(), lastSeenAt: now.toISOString(),
+    ip: meta.ip ?? null, userAgent: meta.userAgent?.slice(0, 300) ?? null });
+  // Máximo 20 sesiones por usuario: se cierran las más antiguas
+  const mine = d.sessions.filter((s) => s.userId === userId);
+  if (mine.length > 20) {
+    const drop = new Set(mine.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, mine.length - 20).map((s) => s.id));
+    d.sessions = d.sessions.filter((s) => !drop.has(s.id));
+  }
+  return token;
+}
+
+function acceptInviteIn(d: PlatformData, token: string, user: User): Workspace {
+  const inv = d.invites.find((i) => i.id === sha256(token));
+  if (!inv || inv.acceptedAt || new Date(inv.expiresAt) < new Date()) throw new PlatformError("La invitación no es válida o ha caducado", 404);
+  if (inv.email !== user.email) throw new PlatformError("La invitación es para otro email", 403);
+  const w = d.workspaces.find((x) => x.id === inv.workspaceId);
+  if (!w) throw new PlatformError("El espacio de trabajo ya no existe", 404);
+  if (!d.memberships.some((m) => m.workspaceId === w.id && m.userId === user.id)) {
+    d.memberships.push({ workspaceId: w.id, userId: user.id, role: inv.role, createdAt: nowIso() });
+  }
+  inv.acceptedAt = nowIso();
+  audit(d, { workspaceId: w.id, userId: user.id, action: "team.joined", detail: { role: inv.role } });
+  return w;
+}
+
+function countOwners(d: PlatformData, workspaceId: string) {
+  return d.memberships.filter((m) => m.workspaceId === workspaceId && m.role === "owner").length;
+}
+
+function audit(d: PlatformData, e: Omit<AuditEntry, "id" | "at">) {
+  d.audit.push({ id: newId("a"), at: nowIso(), ...e, ip: e.ip ?? null });
+}
+
+function safeJson(s: string): unknown {
+  try { return JSON.parse(s); } catch { return null; }
+}
+
+/**
+ * URLs de conexión de una empresa. En producción: solo https y nunca direcciones internas (evita que un
+ * cliente haga que el servidor llame a servicios privados: metadatos de la nube, base de datos, etc.).
+ * En desarrollo se permiten http y localhost para probar con n8n local.
+ */
+export function validUrl(v: string, field: string): string {
+  let u: URL;
+  try { u = new URL(v); } catch { throw new PlatformError(`${field}: URL no válida`); }
+  const prod = process.env.NODE_ENV === "production";
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new PlatformError(`${field}: usa una URL https`);
+  if (u.protocol === "http:" && prod && process.env.ALLOW_HTTP_WEBHOOKS !== "1") throw new PlatformError(`${field}: usa una URL https`);
+  if (u.username || u.password) throw new PlatformError(`${field}: no incluyas usuario ni contraseña en la URL; usa el token de salida`);
+  if (prod && process.env.ALLOW_PRIVATE_WEBHOOKS !== "1" && isPrivateHost(u.hostname)) {
+    throw new PlatformError(`${field}: no se permiten direcciones internas o privadas`);
+  }
+  return u.toString();
+}
+
+export function isPrivateHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+  }
+  if (h.includes(":")) return h === "::1" || h === "::" || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80") || h.startsWith("::ffff:");
+  return false;
+}
+
+// ------------------------------------------------------------------ instancia única
+
+const g = globalThis as unknown as { __platform?: Platform };
+export function getPlatform(): Platform {
+  g.__platform ??= new Platform();
+  return g.__platform;
+}

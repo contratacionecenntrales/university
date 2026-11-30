@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { OfficeSnapshot } from "@/domain/types";
 
-import { ADMIN, startServer, type TestServer } from "./server";
+import { startServer, type TestServer } from "./server";
 
 // Playwright está instalado globalmente en el entorno de CI/desarrollo
 const require = createRequire(import.meta.url);
@@ -28,12 +28,13 @@ beforeAll(async () => {
   s = await startServer();
   browser = await chromium.launch();
   // reducedMotion: verifica además que la app respeta prefers-reduced-motion (sin animaciones, elementos estables)
-  ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce", httpCredentials: { username: ADMIN.user, password: ADMIN.password } });
+  ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
   page = await ctx.newPage();
   page.on("pageerror", (e: Error) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (m: { type(): string; text(): string }) => { if (m.type() === "error") errors.push(`console: ${m.text()}`); });
   page.on("dialog", (d: { accept(): Promise<void> }) => void d.accept());
-  await page.goto(s.url);
+  await ctx.addCookies([{ name: "sid", value: s.cookie.slice(4), url: s.url }]);
+  await page.goto(`${s.url}/app`);
   await page.waitForSelector("[data-agent]");
 });
 
@@ -190,7 +191,7 @@ describe("Oficina virtual en el navegador", () => {
     const m = await ctx.newPage();
     m.on("pageerror", (e: Error) => errors.push(`mobile pageerror: ${e.message}`));
     await m.setViewportSize({ width: 390, height: 844 });
-    await m.goto(s.url);
+    await m.goto(`${s.url}/app`);
     await m.waitForSelector("[data-agent]");
     expect(await m.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await m.getByRole("button", { name: /^Agenda/ }).last().click();
@@ -199,10 +200,11 @@ describe("Oficina virtual en el navegador", () => {
   });
 
   it("modo claro carga sin errores", async () => {
-    const light = await browser.newContext({ colorScheme: "light", httpCredentials: { username: ADMIN.user, password: ADMIN.password } });
+    const light = await browser.newContext({ colorScheme: "light" });
     const p = await light.newPage();
     p.on("pageerror", (e: Error) => errors.push(`light pageerror: ${e.message}`));
-    await p.goto(s.url);
+    await light.addCookies([{ name: "sid", value: s.cookie.slice(4), url: s.url }]);
+    await p.goto(`${s.url}/app`);
     await p.waitForSelector("[data-agent]");
     const bg = await p.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(bg).toBe("rgb(238, 242, 247)");

@@ -32,6 +32,26 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
 
+  # Plataforma SaaS (Next.js): web comercial, alta de empresas, oficina, Jarvis y facturación.
+  # Cada empresa en su propio esquema de PostgreSQL. Variables en office/.env (ver office/.env.example).
+  platform:
+    build: ./office
+    restart: unless-stopped
+    env_file: office/.env
+    environment:
+      STORAGE_DRIVER: postgres
+      DATABASE_URL: postgresql://agency:${POSTGRES_PASSWORD}@db:5432/agency
+      META_ADS_SERVICE_URL: http://app:8000   # servicio de Meta Ads interno (no se expone)
+      META_ADS_SERVICE_KEY: ${API_KEY}
+      ALLOW_PRIVATE_WEBHOOKS: "0"
+    volumes:
+      - platform:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+
   n8n:
     image: n8nio/n8n:latest
     restart: unless-stopped
@@ -49,6 +69,7 @@ services:
       - "127.0.0.1:5678:5678"
 
 volumes:
+  platform:
   pgdata:
   quotes:
   n8n:

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { OfficeSnapshot } from "@/domain/types";
 
-import { ADMIN, startServer, type TestServer } from "./server";
+import { startServer, type TestServer } from "./server";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(require.resolve("playwright", { paths: [process.cwd(), "/opt/node-tools/node_modules"] })) as typeof import("playwright");
@@ -55,12 +55,13 @@ beforeAll(async () => {
   await s.api("/api/policy", { method: "PATCH", json: { autoResolveMaxRisk: "none" } });
   await s.api("/api/engine", { method: "POST", json: { action: "tick", ticks: 150 } });
   browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, httpCredentials: { username: ADMIN.user, password: ADMIN.password } });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   page = await ctx.newPage();
   page.on("pageerror", (e: Error) => errors.push(e.message));
   page.on("console", (m: { type(): string; text(): string }) => { if (m.type() === "error") errors.push(m.text()); });
   await page.addInitScript(VOICE_STUB);
-  await page.goto(`${s.url}/jarvis`);
+  await ctx.addCookies([{ name: "sid", value: s.cookie.slice(4), url: s.url }]);
+  await page.goto(`${s.url}/app/jarvis`);
 });
 afterAll(async () => { await browser?.close(); await s?.stop(); });
 

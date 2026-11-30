@@ -2,17 +2,17 @@ import { z } from "zod";
 
 import { entriesFor } from "@/brain/shared-brain";
 import { body, handle } from "@/lib/http";
-import { getEngine } from "@/orchestrator/engine";
+import { engineFor } from "@/platform/http";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 type Params = { params: Promise<{ id: string }> };
 
-export function GET(_req: Request, { params }: Params) {
+export function GET(req: Request, { params }: Params) {
   return handle(async () => {
     const { id } = await params;
-    const e = await getEngine();
+    const e = await engineFor(req, "read");
     return e.store.read((d) => {
       const agent = d.agents.find((a) => a.id === id);
       if (!agent) throw new Error("Agente no encontrado");
@@ -33,7 +33,7 @@ export function POST(req: Request, { params }: Params) {
   return handle(async () => {
     const { id } = await params;
     const { action, reason } = await body(req, Body);
-    await (await getEngine()).setAgentPaused(id, action === "pause", reason || "Pausa manual");
+    await (await engineFor(req, "operate")).setAgentPaused(id, action === "pause", reason || "Pausa manual");
     return { ok: true };
   });
 }

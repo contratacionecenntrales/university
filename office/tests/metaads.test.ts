@@ -30,7 +30,8 @@ describe("conector simulado", () => {
     const names = TOOLS.map((t) => t.name).filter((n) => n.startsWith("meta_ads"));
     expect(names.sort()).toEqual(["meta_ads_analizar", "meta_ads_solicitar_campana"]);
     expect(Object.getOwnPropertyNames(MockMetaAds.prototype).sort()).toEqual(["analyze", "constructor", "requestCampaign", "status"]);
-    expect(Object.getOwnPropertyNames(AgencyMetaAds.prototype).sort()).toEqual(["analyze", "call", "constructor", "requestCampaign", "status"]);
+    // Solo leer, planificar/pedir y crear EN PAUSA lo aprobado; nada para activar ni cambiar presupuestos
+    expect(Object.getOwnPropertyNames(AgencyMetaAds.prototype).sort()).toEqual(["analyze", "brief", "call", "constructor", "createApproved", "planCampaign", "platformMode", "requestCampaign", "status"]);
   });
 });
 
@@ -99,3 +100,74 @@ describe("Jarvis y Meta Ads", () => {
     expect(ctx.actions[0]!.summary).toMatch(/simulada/);
   });
 });
+
+describe("modo plataforma (multiempresa)", () => {
+  let server: Server;
+  let url = "";
+  const calls: { path: string; token: string | undefined; body: Record<string, unknown> }[] = [];
+  let failCreate = false;
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const body = JSON.parse(raw || "{}") as Record<string, unknown>;
+        calls.push({ path: req.url ?? "", token: req.headers["x-meta-token"] as string | undefined, body });
+        res.setHeader("content-type", "application/json");
+        if (req.url === "/api/meta-ads/t/plan-campaign") {
+          res.end(JSON.stringify({ status: "LISTO", spec: { campaign: { name: "LEADS_ES", status: "PAUSED" } }, spec_hash: "abc123def4567890",
+            summary: { campaign: "LEADS_ES", objective: "OUTCOME_LEADS", daily_budget: 40, currency: "EUR", adsets: ["A"], ads: ["X", "Y"], warnings: [] } }));
+        } else if (req.url === "/api/meta-ads/t/create") {
+          if (failCreate) { res.statusCode = 422; res.end(JSON.stringify({ detail: "Invalid OAuth access token" })); return; }
+          res.end(JSON.stringify({ status: "CREADO_EN_PAUSA", campaign_id: "cmp_9" }));
+        } else { res.statusCode = 404; res.end("{}"); }
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(() => { server.close(); });
+
+  const tenantEngine = () => {
+    const connectors = { ...buildConnectors(), metaAds: new AgencyMetaAds(url, "clave", { token: "TOKEN_EMPRESA", account: { ad_account_id: "act_7", account_name: "Clínica" } }) };
+    return new Engine({ adapter: new MemoryAdapter(), connectors, rng: createRng(1), mode: "simulation" });
+  };
+
+  it("Jarvis pide la campaña: queda como decisión CRÍTICA (nunca se auto-resuelve) y viaja la cuenta y el token de la empresa", async () => {
+    const e = tenantEngine();
+    const t = TOOLS.find((x) => x.name === "meta_ads_solicitar_campana")!;
+    const ctx = { engine: e, actions: [] as { tool: string; summary: string }[], proposals: [] };
+    const r = await t.run({ producto: "Recepcionista IA", url: "https://a.es", presupuesto_diario_eur: 40, valor_cliente_eur: 1900 }, ctx) as { status: string; decisionId: string };
+    expect(r.status).toBe("PENDIENTE_APROBACION");
+    const plan = calls.find((c) => c.path === "/api/meta-ads/t/plan-campaign")!;
+    expect(plan.token).toBe("TOKEN_EMPRESA");
+    expect(plan.body.account).toMatchObject({ ad_account_id: "act_7" });
+    await e.setPolicy({ autoResolveMaxRisk: "high", autoResolveAfterTicks: 0 });
+    await e.runTicks(5);
+    const dec = await e.store.read((d) => d.decisions.find((x) => x.id === r.decisionId)!);
+    expect(dec).toMatchObject({ risk: "critical", status: "pending" });
+    expect(calls.some((c) => c.path === "/api/meta-ads/t/create")).toBe(false);
+  });
+
+  it("si Meta falla al crear, la decisión sigue pendiente; al aprobar se crea en pausa con quién aprobó", async () => {
+    const e = tenantEngine();
+    const plan = await (e.connectors.metaAds.planCampaign!({ product: "x", link: "https://a.es", daily_budget: 40, aov: 100 }));
+    const dec = await e.requestMetaCampaign(plan, "Jarvis");
+    failCreate = true;
+    await expect(e.resolve(dec.id, "create", "", "ana@empresa.es")).rejects.toThrow(/OAuth/);
+    expect(await e.store.read((d) => d.decisions.find((x) => x.id === dec.id)!.status)).toBe("pending");
+    failCreate = false;
+    await e.resolve(dec.id, "create", "", "ana@empresa.es");
+    const done = await e.store.read((d) => d.decisions.find((x) => x.id === dec.id)!);
+    expect(done.status).toBe("resolved");
+    expect(done.resolution?.note).toMatch(/EN PAUSA.*cmp_9/);
+    const create = calls.filter((c) => c.path === "/api/meta-ads/t/create").at(-1)!;
+    expect(create.body).toMatchObject({ spec_hash: "abc123def4567890", approved_by: "ana@empresa.es" });
+    // Descartar no llama a Meta
+    const n = calls.length;
+    const d2 = await e.requestMetaCampaign({ ...plan, spec_hash: "otrohash00000000" }, "Jarvis");
+    await e.resolve(d2.id, "discard");
+    expect(calls.length).toBe(n);
+  });
+});
+

@@ -124,6 +124,15 @@ export interface MetaAdsCampaignRequest {
   missing?: string[];
   next_step?: string;
 }
+export interface MetaAdsPlan {
+  status: "LISTO" | "BLOQUEADO";
+  spec?: Record<string, unknown>;
+  spec_hash?: string;
+  summary: { campaign?: string | null; objective?: string | null; daily_budget?: number | null; currency?: string | null; adsets?: string[]; ads?: string[]; warnings?: string[] };
+  validation?: { errors?: string[]; warnings?: string[] };
+  missing?: string[];
+}
+export interface MetaAdsCreateResult { status?: string; campaign_id?: string | null; adset_ids?: string[]; error?: string | null; next_step?: string }
 export interface MetaAdsBrief {
   product: string; link: string; daily_budget: number; aov: number;
   business_type?: "leads" | "sales"; gross_margin?: number; country?: string; currency?: string;
@@ -136,6 +145,12 @@ export interface MetaAdsConnector {
   status(): ConnectorStatus;
   analyze(): Promise<MetaAdsAnalysis>;
   requestCampaign(brief: MetaAdsBrief): Promise<MetaAdsCampaignRequest>;
+  /** true = modo plataforma (multiempresa): usar planCampaign + decisión crítica + createApproved. */
+  readonly platformMode?: boolean;
+  /** Modo plataforma: planifica y audita sin escribir; la aprobación humana vive en la bandeja de decisiones. */
+  planCampaign?(brief: MetaAdsBrief): Promise<MetaAdsPlan>;
+  /** Modo plataforma: crea EN PAUSA un spec aprobado por una persona. */
+  createApproved?(spec: Record<string, unknown>, specHash: string, approvedBy: string): Promise<MetaAdsCreateResult>;
 }
 
 /** Información que el simulador necesita para generar desenlaces realistas. */

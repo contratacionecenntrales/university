@@ -1,12 +1,12 @@
-import { getEngine } from "@/orchestrator/engine";
+import { engineFor } from "@/platform/http";
 import { handle } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export function GET() {
+export function GET(req: Request) {
   return handle(async () => {
-    const e = await getEngine();
+    const e = await engineFor(req, "read");
     return { ...(await e.snapshot()), running: e.running };
   });
 }

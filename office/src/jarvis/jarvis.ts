@@ -1,6 +1,8 @@
 // Jarvis: el cerebro orquestador con el que hablas. Conoce toda la oficina (mediante herramientas),
 // te informa, ejecuta órdenes de bajo riesgo y te PROPONE las arriesgadas para que las confirmes.
 import Anthropic from "@anthropic-ai/sdk";
+
+import type { AnthropicLlm } from "@/connectors/live";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 
 import { contextFor } from "@/brain/shared-brain";
@@ -113,7 +115,12 @@ export class LocalJarvis implements JarvisBrain {
 }
 
 export function brainFromEnv(engine: Engine): JarvisBrain {
-  return engine.connectors.llm.status().mode === "live" ? new ClaudeJarvis() : new LocalJarvis();
+  const llm = engine.connectors.llm;
+  if (llm.status().mode !== "live") return new LocalJarvis();
+  // Misma clave que el resto de agentes de ese espacio (propia de la empresa o la incluida en el plan)
+  // Por forma y no con instanceof: el conector puede venir de otro paquete de Next.js
+  const c = llm as Partial<Pick<AnthropicLlm, "client" | "model">>;
+  return c.client && c.model ? new ClaudeJarvis(c.client, c.model) : new ClaudeJarvis();
 }
 
 // ------------------------------------------------------------------ conversación

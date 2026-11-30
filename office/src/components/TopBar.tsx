@@ -35,7 +35,7 @@ export function TopBar({ snap, connected, filters, setFilters, onOpenBrain, onOp
         <div className="flex min-w-0 items-center gap-3">
           <div className="grid size-9 place-items-center rounded-xl bg-learning/20 text-lg">🏢</div>
           <div className="min-w-0">
-            <h1 className="truncate text-[15px] font-semibold">Oficina Virtual Autónoma</h1>
+            <h1 className="truncate text-[15px] font-semibold">Oficina de agentes</h1>
             <p className="flex items-center gap-2 text-xs text-muted">
               <span className={`size-2 rounded-full ${connected ? "bg-working" : "bg-paused"}`} />
               {connected ? "En vivo" : "Reconectando…"} · tick {m.tick} ·
@@ -58,7 +58,7 @@ export function TopBar({ snap, connected, filters, setFilters, onOpenBrain, onOp
           </select>
           <Button onClick={() => run(() => api("/api/engine", "POST", { action: "tick" }))} disabled={busy || snap.policy.autopilot} title="Ejecutar un ciclo">▶ Paso</Button>
           <Button onClick={() => run(() => api("/api/engine", "POST", { action: "tick", ticks: 25 }))} disabled={busy || snap.policy.autopilot} title="Ejecutar 25 ciclos">⏩ ×25</Button>
-          <a href="/jarvis" className="inline-flex items-center gap-1.5 rounded-lg border border-learning bg-learning/15 px-3 py-1.5 text-sm font-semibold text-learning hover:bg-learning/25">◉ Modo Jarvis</a>
+          <a href="/app/jarvis" className="inline-flex items-center gap-1.5 rounded-lg border border-learning bg-learning/15 px-3 py-1.5 text-sm font-semibold text-learning hover:bg-learning/25">◉ Modo Jarvis</a>
           <Button onClick={onOpenBusiness}>💰 Negocio</Button>
           <Button onClick={onOpenAutonomy}>⚙ Autonomía</Button>
           <Button onClick={onOpenBrain}>🧠 Shared Brain</Button>

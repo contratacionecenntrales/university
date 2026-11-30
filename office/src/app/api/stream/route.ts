@@ -1,11 +1,13 @@
-import { getEngine } from "@/orchestrator/engine";
+import { handle } from "@/lib/http";
+import { engineFor } from "@/platform/http";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /** Server-Sent Events: una instantánea por cada tick o acción. */
 export async function GET(req: Request) {
-  const engine = await getEngine();
+  let engine: Awaited<ReturnType<typeof engineFor>>;
+  try { engine = await engineFor(req, "read"); } catch (e) { return handle(async () => { throw e; }); }
   const enc = new TextEncoder();
   let unsubscribe = () => {};
   let ping: ReturnType<typeof setInterval> | undefined;

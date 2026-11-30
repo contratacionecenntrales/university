@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { body, handle } from "@/lib/http";
-import { getEngine } from "@/orchestrator/engine";
+import { engineFor } from "@/platform/http";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -47,13 +47,13 @@ const Patch = z.object({
   }).optional(),
 }).strict();
 
-export function GET() {
-  return handle(async () => (await (await getEngine()).snapshot()).policy);
+export function GET(req: Request) {
+  return handle(async () => (await (await engineFor(req, "read")).snapshot()).policy);
 }
 
 export function PATCH(req: Request) {
   return handle(async () => {
     const patch = await body(req, Patch);
-    return (await getEngine()).setPolicy(patch);
+    return (await engineFor(req, "configure")).setPolicy(patch);
   });
 }

@@ -15,7 +15,7 @@ export function emptyMoney(): OfficeData["counters"]["money"] {
     clients: 0, cash: 0, mrr: 0, mrrCost: 0, setupGross: 0, ltgp: 0, upsells: 0, downsells: 0, referrals: 0, reactivated: 0, reminders: 0, noShows: 0, speedSum: 0, speedCount: 0 };
 }
 
-export function createInitialData(now = new Date().toISOString()): OfficeData {
+export function createInitialData(now = new Date().toISOString(), opts: { kind?: "demo" | "live" } = {}): OfficeData {
   return {
     version: 1,
     agents: buildAgents(now),
@@ -24,7 +24,8 @@ export function createInitialData(now = new Date().toISOString()): OfficeData {
     events: [],
     decisions: [],
     experiments: [],
-    sources: structuredClone(DEFAULT_SOURCES),
+    // Espacio real: sin fuentes de ejemplo; aparecen al conectar una fuente o recibir leads
+    sources: opts.kind === "live" ? [] : structuredClone(DEFAULT_SOURCES),
     policy: defaultPolicy(),
     counters: {
       tick: 0, day: "sim-0", sentToday: 0, costTodayUsd: 0, tokensToday: 0, costTotalUsd: 0,
@@ -95,7 +96,7 @@ export class Store {
   private savedEventCount = 0;
   private deletedBrain: string[] = [];
 
-  constructor(private readonly adapter: PersistenceAdapter) {}
+  constructor(private readonly adapter: PersistenceAdapter, private readonly seed: "demo" | "live" = "demo") {}
 
   get adapterKind() { return this.adapter.kind; }
 
@@ -104,7 +105,7 @@ export class Store {
     if (this.data) return Promise.resolve(this.data);
     this.loading ??= (async () => {
       const raw = await this.adapter.load();
-      const d = raw ? migrate(raw) : createInitialData();
+      const d = raw ? migrate(raw) : createInitialData(undefined, { kind: this.seed });
       this.data = d;
       this.savedEventCount = d.events.length;
       return d;
@@ -155,7 +156,7 @@ export class Store {
   reset(): Promise<void> {
     return this.mutate(async (d) => {
       await this.adapter.clear();
-      Object.assign(d, createInitialData());
+      Object.assign(d, createInitialData(undefined, { kind: this.seed }));
       this.savedEventCount = 0;
       this.lastSaved = new Date(0).toISOString();
       this.deletedBrain = [];

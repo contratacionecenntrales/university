@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Decision, OfficeSnapshot, SharedBrainEntry } from "@/domain/types";
 
-import { ADMIN, SECRET, startServer, type TestServer } from "./server";
+import { startServer, type TestServer } from "./server";
 
 let s: TestServer;
 beforeAll(async () => { s = await startServer(); });
@@ -10,25 +10,39 @@ afterAll(async () => { await s?.stop(); });
 
 const json = async <T = Record<string, unknown>>(r: Response) => (await r.json()) as T;
 
-describe("autenticación", () => {
-  it("sin credenciales: 401 en panel y API", async () => {
-    expect((await fetch(`${s.url}/`)).status).toBe(401);
+describe("acceso", () => {
+  it("sin sesión: 401 en la API y la app redirige a /login", async () => {
     expect((await fetch(`${s.url}/api/state`)).status).toBe(401);
-    expect((await fetch(`${s.url}/api/state`)).headers.get("www-authenticate")).toContain("Basic");
+    const r = await fetch(`${s.url}/app`, { redirect: "manual" });
+    expect(r.status).toBe(307);
+    expect(r.headers.get("location")).toContain("/login?next=%2Fapp");
   });
-  it("cabecera mal formada o contraseña incorrecta: 401 (nunca 500)", async () => {
-    for (const h of ["Basic %%%no-base64%%%", "Basic " + Buffer.from("admin:mala").toString("base64"), "Bearer x", "Basic"]) {
-      expect((await fetch(`${s.url}/api/state`, { headers: { authorization: h } })).status).toBe(401);
+  it("cookie inválida o manipulada: 401 (nunca 500)", async () => {
+    for (const c of ["sid=", "sid=x", `sid=${"a".repeat(500)}`, "otra=1"]) {
+      expect((await fetch(`${s.url}/api/state`, { headers: { cookie: c } })).status).toBe(401);
     }
   });
-  it("contraseña con ':' funciona", async () => {
-    expect((await s.api("/api/state")).status).toBe(200);
-    expect(ADMIN.password).toContain(":");
+  it("la web pública, el login y el registro cargan", async () => {
+    for (const p of ["/", "/pricing", "/login", "/signup", "/legal/terminos", "/legal/privacidad"]) {
+      expect((await fetch(`${s.url}${p}`)).status, p).toBe(200);
+    }
   });
-  it("la página principal carga", async () => {
-    const r = await s.api("/");
+  it("la app carga con sesión", async () => {
+    const r = await s.api("/app");
     expect(r.status).toBe(200);
-    expect(await r.text()).toContain("Oficina Virtual Autónoma");
+    expect(await r.text()).toContain("platform-bar");
+  });
+  it("cookie de sesión: HttpOnly y SameSite", async () => {
+    const r = await fetch(`${s.url}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json", origin: s.url }, body: JSON.stringify({ email: s.email, password: s.password }) });
+    const c = r.headers.getSetCookie().find((x) => x.startsWith("sid="))!;
+    expect(c).toMatch(/HttpOnly/i);
+    expect(c).toMatch(/SameSite=lax/i);
+  });
+  it("cabeceras de seguridad", async () => {
+    const r = await fetch(`${s.url}/`);
+    expect(r.headers.get("x-frame-options")).toBe("DENY");
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("x-powered-by")).toBeNull();
   });
 });
 
@@ -167,26 +181,37 @@ describe("Lead Vault", () => {
   });
 });
 
-describe("webhooks", () => {
-  const hook = (p: string, body: unknown, secret?: string) => fetch(`${s.url}${p}`, {
+describe("webhooks del espacio", () => {
+  const hook = (p: string, body: unknown, secret?: string) => fetch(`${s.url}/api/webhooks/${s.workspaceId}/${p}`, {
     method: "POST", headers: { "content-type": "application/json", ...(secret ? { "x-webhook-secret": secret } : {}) }, body: JSON.stringify(body),
   });
-  it("exigen el secreto (y no la contraseña del panel)", async () => {
+  it("exigen el secreto del espacio (no basta la sesión)", async () => {
     const body = { source: "n8n", leads: [{ company: "Webhook SL", email: "info@webhooksl.es" }] };
-    expect((await hook("/api/webhooks/leads", body)).status).toBe(401);
-    expect((await hook("/api/webhooks/leads", body, "malo")).status).toBe(401);
-    const ok = await hook("/api/webhooks/leads", body, SECRET);
+    expect((await hook("leads", body)).status).toBe(401);
+    expect((await hook("leads", body, "malo")).status).toBe(401);
+    expect((await s.api(`/api/webhooks/${s.workspaceId}/leads`, { method: "POST", json: body })).status).toBe(401);
+    const ok = await hook("leads", body, s.webhookSecret);
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ created: 1, duplicates: 0 });
-    expect(await (await hook("/api/webhooks/leads", body, SECRET)).json()).toEqual({ created: 0, duplicates: 1 });
+    expect(await (await hook("leads", body, s.webhookSecret)).json()).toEqual({ created: 0, duplicates: 1 });
   });
   it("validan el cuerpo y registran desenlaces", async () => {
-    expect((await hook("/api/webhooks/leads", { source: "x", leads: [] }, SECRET)).status).toBe(400);
-    expect((await hook("/api/webhooks/events", { type: "reply" }, SECRET)).status).toBe(400); // sin leadId/email
-    expect((await hook("/api/webhooks/events", { type: "unsubscribe", email: "nadie@no.es" }, SECRET)).status).toBe(404);
-    expect((await hook("/api/webhooks/events", { type: "unsubscribe", email: "info@webhooksl.es" }, SECRET)).status).toBe(200);
+    expect((await hook("leads", { source: "x", leads: [] }, s.webhookSecret)).status).toBe(400);
+    expect((await hook("events", { type: "reply" }, s.webhookSecret)).status).toBe(400); // sin leadId/email
+    expect((await hook("events", { type: "unsubscribe", email: "nadie@no.es" }, s.webhookSecret)).status).toBe(404);
+    expect((await hook("events", { type: "unsubscribe", email: "info@webhooksl.es" }, s.webhookSecret)).status).toBe(200);
     const leads = await json<{ items: { email: string; stage: string }[] }>(await s.api("/api/leads?q=webhooksl"));
     expect(leads.items[0]).toMatchObject({ email: "info@webhooksl.es", stage: "unsubscribed" });
+  });
+  it("el secreto de un espacio no sirve en otro; rotarlo invalida el anterior", async () => {
+    const other = await s.signup();
+    const r = await fetch(`${s.url}/api/webhooks/${other.workspaceId}/leads`, { method: "POST",
+      headers: { "content-type": "application/json", "x-webhook-secret": s.webhookSecret }, body: JSON.stringify({ source: "x", leads: [{ company: "A" }] }) });
+    expect(r.status).toBe(401);
+    const rot = await json<{ secret: string }>(await s.api("/api/workspace/webhook-secret", { method: "POST" }));
+    expect((await hook("events", { type: "unsubscribe", email: "info@webhooksl.es" }, s.webhookSecret)).status).toBe(401);
+    expect((await hook("events", { type: "unsubscribe", email: "info@webhooksl.es" }, rot.secret)).status).toBe(200);
+    s.webhookSecret = rot.secret;
   });
 });
 
@@ -207,7 +232,7 @@ describe("Jarvis", () => {
     expect((await s.api(`/api/jarvis/proposals/${r2.proposals[0]!.id}`, { method: "POST", json: { approve: true } })).status).toBe(409);
     expect((await s.api(`/api/jarvis/proposals/no-existe`, { method: "POST", json: { approve: true } })).status).toBe(404);
     expect((await s.api("/api/jarvis", { method: "POST", json: { message: "" } })).status).toBe(400);
-    expect((await fetch(`${s.url}/api/jarvis`)).status).toBe(401); // protegido por la contraseña del panel
+    expect((await fetch(`${s.url}/api/jarvis`)).status).toBe(401); // exige sesión
   });
 });
 
@@ -215,7 +240,7 @@ describe("persistencia y reinicio", () => {
   it("el estado sobrevive a reiniciar el servidor; reset lo devuelve a cero", async () => {
     const before = await json<OfficeSnapshot>(await s.api("/api/state"));
     await s.stop();
-    s = await startServer({ dataFile: s.dataFile });
+    s = await startServer({ dataDir: s.dataDir, account: { email: s.email, password: s.password } });
     const after = await json<OfficeSnapshot>(await s.api("/api/state"));
     expect(after.metrics.tick).toBe(before.metrics.tick);
     expect(after.metrics.leadsTotal).toBe(before.metrics.leadsTotal);
@@ -223,16 +248,5 @@ describe("persistencia y reinicio", () => {
     const fresh = await json<OfficeSnapshot>(await s.api("/api/state"));
     expect(fresh.metrics.tick).toBe(0);
     expect(fresh.metrics.leadsTotal).toBe(0);
-  });
-});
-
-describe("webhooks cerrados por defecto", () => {
-  it("con contraseña de panel y SIN secreto, los webhooks se rechazan (503)", async () => {
-    const t = await startServer({ env: { WEBHOOK_SECRET: "" } });
-    try {
-      const r = await fetch(`${t.url}/api/webhooks/leads`, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ source: "x", leads: [{ company: "A" }] }) });
-      expect(r.status).toBe(503);
-    } finally { await t.stop(); }
   });
 });

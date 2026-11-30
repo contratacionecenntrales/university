@@ -173,7 +173,9 @@ export type DecisionAction =
   | { type: "new_experiment" }
   | { type: "set_capacity"; agentId: string; capacity: number }
   | { type: "save_client"; clientId: string }
-  | { type: "select_offer_variant"; variantId: string };
+  | { type: "select_offer_variant"; variantId: string }
+  /** Crear EN PAUSA en Meta una campaña auditada (spec sellado por hash). Lo ejecuta el motor tras la aprobación humana. */
+  | { type: "meta_ads_create"; spec: Record<string, unknown>; specHash: string };
 
 export interface DecisionOption {
   id: string;
@@ -520,7 +522,8 @@ export interface OfficeSnapshot {
 export interface ConnectorStatus {
   id: string;
   label: string;
-  mode: "mock" | "live";
+  /** mock = simulado (solo espacios de demostración) · live = conectado · off = sin conectar (espacio real). */
+  mode: "mock" | "live" | "off";
   detail: string;
 }
 

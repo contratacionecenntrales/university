@@ -13,6 +13,51 @@ conectan Claude y webhooks (n8n, Make, Zapier o tus propios endpoints).
 
 ---
 
+## Plataforma SaaS multiempresa (para vender a empresas)
+
+![Web comercial](../docs/saas-landing.png)
+
+La aplicación es un **SaaS**: cada empresa cliente se registra, tiene su propio espacio de datos, su
+equipo con roles, sus conexiones cifradas y su suscripción.
+
+| Qué | Cómo funciona |
+|---|---|
+| **Web comercial** | `/` (landing), `/pricing`, `/legal/terminos`, `/legal/privacidad` (plantillas a revisar con tu asesor). Marca configurable con `NEXT_PUBLIC_BRAND_NAME`. |
+| **Alta y acceso** | `/signup`, `/login`. Contraseñas con scrypt, sesión en cookie HttpOnly + SameSite, límite de intentos, protección CSRF por origen y cabeceras de seguridad. |
+| **Espacios de trabajo** | **Real**: empieza vacío, trabaja con datos y canales reales y **nunca simula nada**: si un canal no está conectado, el agente espera y lo dice. **Demostración**: datos simulados para enseñar el producto en ventas, gratis e ilimitado. |
+| **Aislamiento** | Un fichero (JSON) o un **esquema de PostgreSQL** por empresa. Nadie accede a un espacio ajeno (404, sin revelar que existe). |
+| **Equipo y roles** | Propietario (todo, facturación), Administrador (ajustes y equipo), Operador (decisiones, Jarvis, órdenes), Solo lectura. Invitaciones con enlace de un solo uso. Lo crítico (p. ej. crear campañas en Meta) solo lo aprueba un administrador o el propietario. |
+| **Conexiones** | Ajustes → Conexiones: webhooks por canal (fuentes de leads, email, calendario, enriquecimiento, WhatsApp, voz, CRM), IA y Meta Ads, con botón **Probar** (envía `{"test": true}` y la cabecera `X-Connection-Test: 1`). Secretos cifrados con AES-256-GCM y mostrados enmascarados. En producción solo https y nunca direcciones internas (anti-SSRF). |
+| **Webhooks entrantes** | Propios de cada empresa: `/api/webhooks/<espacio>/events` y `/leads` con la cabecera `x-webhook-secret` (rotable). |
+| **Asistente de alta** | Perfil → canales esenciales (con prueba) → reglas (envíos/día dentro del plan, autonomía, piloto automático). |
+| **Planes y facturación** | Starter / Growth / Scale (`src/platform/plans.ts`) con límites de usuarios, envíos diarios y canales. 14 días de prueba. Stripe Checkout y portal de cliente por API REST; webhook firmado e idempotente en `/api/billing/webhook`. Prueba caducada, impago grave o suspensión: se puede leer pero no operar. |
+| **Consola de plataforma** | `/admin` para los emails de `PLATFORM_ADMIN_EMAILS`: MRR, empresas, planes, ampliar prueba, suspender y entrar como soporte (queda en la auditoría de la empresa). |
+| **Auditoría y RGPD** | Registro de quién hizo qué; exportación completa de los datos del espacio y baja irreversible con confirmación. |
+| **Meta Ads multiempresa** | Cada empresa pone su token y su cuenta publicitaria; el servicio Python (interno, sin estado) analiza y prepara la campaña; la creación es una **decisión crítica** en la bandeja de esa empresa y nace en pausa. |
+
+![Conexiones](../docs/saas-conexiones.png)
+![Oficina real sin canales conectados](../docs/saas-oficina-real.png)
+![Consola de plataforma](../docs/saas-consola.png)
+
+### Puesta en marcha de la plataforma
+
+```bash
+cp .env.example .env      # PLATFORM_SECRET (obligatoria), PLATFORM_ADMIN_EMAILS, PUBLIC_URL, Stripe...
+npm ci && npm run build && npm start   # http://localhost:3000
+```
+
+En producción usa `STORAGE_DRIVER=postgres` y el `docker-compose.yml` de la raíz (plataforma + backend
+Python + Postgres + n8n detrás de un proxy HTTPS). Crea en Stripe los tres precios mensuales y el endpoint
+del webhook con los eventos `checkout.session.completed`, `customer.subscription.*` e `invoice.payment_failed`.
+
+**Límites conocidos de esta versión:** un único proceso de servidor (los motores viven en memoria; para
+varias réplicas hace falta mover el bucle a un worker y la coordinación a la base de datos); los
+emails transaccionales (invitaciones, recuperación de contraseña) no se envían solos: el enlace de
+invitación se copia desde Ajustes → Equipo; la validación anti-SSRF comprueba la URL pero no la IP
+resuelta por DNS.
+
+---
+
 ## 💰 Negocio: modelo de dinero (marcos de Hormozi)
 
 ![Negocio](../docs/negocio.png)
@@ -254,8 +299,8 @@ npm run soak           # 5 semillas × 2000 ticks informando de invariantes rota
 
 | Comando | Qué cubre |
 |---|---|
-| `npm test` | **120 pruebas** (incluidas 42 del modelo de dinero y crecimiento y 7 de Meta Ads) (+4 de Postgres si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
-| `npm run test:integration` | Compila y arranca el servidor de producción: **19 pruebas de API** (Jarvis, auth, validación, SSE, decisiones, webhooks con secreto, persistencia tras reiniciar) y **14 E2E en Chromium + 9 del modo Jarvis por voz** (Jarvis por chat y confirmación, mapa, ficha, chat, decisiones, Shared Brain, Lead Vault, autonomía, filtros, zoom/arrastre, móvil, modo claro, cero errores de consola) |
+| `npm test` | **140 pruebas** (18 de la plataforma SaaS, 42 del modelo de dinero y crecimiento, 9 de Meta Ads; +6 de Postgres si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
+| `npm run test:integration` | Compila y arranca el servidor de producción: **13 pruebas de la plataforma SaaS** (aislamiento, roles, real vs demo, conexiones, Stripe, consola y alta completa en el navegador), **pruebas de API** (Jarvis, auth, validación, SSE, decisiones, webhooks con secreto, persistencia tras reiniciar) y **14 E2E en Chromium + 9 del modo Jarvis por voz** (Jarvis por chat y confirmación, mapa, ficha, chat, decisiones, Shared Brain, Lead Vault, autonomía, filtros, zoom/arrastre, móvil, modo claro, cero errores de consola) |
 | `TEST_DATABASE_URL=postgresql://… npm run test:postgres` | Adaptador Postgres contra una base real: ida y vuelta (incluidos clientes e informes), archivado, poda, auditoría completa de eventos, reinicio |
 
 Las **invariantes** (`tests/invariants.ts`) definen lo que nunca puede pasar, por ejemplo:

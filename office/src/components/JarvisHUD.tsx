@@ -260,7 +260,7 @@ export function JarvisHUD() {
               «Jarvis» {voice.wakeMode ? "activo" : "desactivado"}
             </button>
           )}
-          <Link href="/" className="rounded border border-teal-300/30 px-2 py-1 hover:border-teal-300">← Oficina</Link>
+          <Link href="/app" className="rounded border border-teal-300/30 px-2 py-1 hover:border-teal-300">← Oficina</Link>
         </div>
       </header>
 

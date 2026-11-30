@@ -14,6 +14,7 @@ export function useOffice() {
 
   const refresh = useCallback(async () => {
     const r = await fetch("/api/state", { cache: "no-store" });
+    if (r.status === 401) { location.href = "/login"; return; } // sesión caducada
     if (r.ok) setSnap(await r.json());
   }, []);
 

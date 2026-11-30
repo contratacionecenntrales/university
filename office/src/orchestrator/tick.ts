@@ -10,6 +10,12 @@ import { runDirector } from "./director";
 
 const RECENT = 30;
 
+/** Canal que necesita cada agente para trabajar en un espacio real (si falta, espera en vez de simular). */
+export const REQUIRES: Partial<Record<string, keyof Connectors>> = {
+  prospector: "leadSource", enricher: "enrichment", copywriter: "llm", sequencer: "email",
+  messenger: "whatsapp", caller: "voice", scheduler: "calendar",
+};
+
 export async function runTick(d: OfficeData, deps: { rng: Rng; connectors: Connectors; mode: "simulation" | "live"; now?: Date }): Promise<TickCtx> {
   d.counters.tick += 1;
   const ctx: TickCtx = {
@@ -25,6 +31,11 @@ export async function runTick(d: OfficeData, deps: { rng: Rng; connectors: Conne
   for (const kind of RUN_ORDER) {
     const a = d.agents.find((x) => x.kind === kind);
     if (!a || a.pausedBy) continue;
+    const need = REQUIRES[kind];
+    if (deps.mode === "live" && need) {
+      const st = deps.connectors[need].status();
+      if (st.mode === "off") { a.currentTask = `Esperando conexión: ${st.label} (Ajustes → Conexiones)`; continue; }
+    }
     try {
       await BEHAVIORS[kind](ctx, a.id);
     } catch (e) {

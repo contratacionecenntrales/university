@@ -1,6 +1,6 @@
 import { body, handle } from "@/lib/http";
 import { BrainPatch } from "@/lib/schemas";
-import { getEngine } from "@/orchestrator/engine";
+import { engineFor } from "@/platform/http";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -10,14 +10,14 @@ type Params = { params: Promise<{ id: string }> };
 export function PATCH(req: Request, { params }: Params) {
   return handle(async () => {
     const { id } = await params;
-    return (await getEngine()).brainUpdate(id, await body(req, BrainPatch));
+    return (await engineFor(req, "operate")).brainUpdate(id, await body(req, BrainPatch));
   });
 }
 
-export function DELETE(_req: Request, { params }: Params) {
+export function DELETE(req: Request, { params }: Params) {
   return handle(async () => {
     const { id } = await params;
-    await (await getEngine()).brainDelete(id);
+    await (await engineFor(req, "operate")).brainDelete(id);
     return { ok: true };
   });
 }

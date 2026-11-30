@@ -94,34 +94,55 @@ const SCHEMA = `
  */
 export class PostgresAdapter implements PersistenceAdapter {
   readonly kind = "postgres" as const;
-  private pool: import("pg").Pool | null = null;
   private ready: Promise<import("pg").Pool> | null = null;
-  constructor(private readonly url: string) {}
+  private closed = false;
+  /**
+   * @param schema esquema de PostgreSQL de este espacio de trabajo (aislamiento por empresa).
+   *               "public" mantiene la instalación de una sola empresa.
+   */
+  constructor(private readonly url: string, private readonly schema = "public") {
+    if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw new Error(`Esquema no válido: ${schema}`);
+  }
+
+  /** Cualifica las tablas con el esquema del espacio de trabajo. */
+  private q(sql: string): string {
+    return sql.replace(/\boffice_(docs|events)(_agent_idx)?\b/g, (_m, t: string, idx?: string) =>
+      idx ? `office_${t}${idx}` : `"${this.schema}".office_${t}`);
+  }
 
   private db(): Promise<import("pg").Pool> {
     this.ready ??= (async () => {
-      const { Pool } = await import("pg");
-      this.pool = new Pool({ connectionString: this.url, max: 4 });
-      await this.pool.query(SCHEMA);
-      return this.pool;
+      const pool = await sharedPool(this.url);
+      await pool.query(`CREATE SCHEMA IF NOT EXISTS "${this.schema}"`);
+      await pool.query(this.q(SCHEMA));
+      return pool;
     })().catch((e) => { this.ready = null; throw e; });
     return this.ready;
   }
 
+  /** Libera el pool compartido cuando ningún adaptador lo usa. */
   async close(): Promise<void> {
-    await this.pool?.end();
-    this.pool = null;
+    if (this.closed) return;
+    this.closed = true;
+    if (this.ready) { this.ready = null; await releasePool(this.url); }
+  }
+
+  /** Elimina todos los datos del espacio de trabajo (baja de la empresa, RGPD). */
+  async drop(): Promise<void> {
+    const db = await this.db();
+    if (this.schema === "public") await db.query(this.q("DROP TABLE IF EXISTS office_docs, office_events"));
+    else await db.query(`DROP SCHEMA IF EXISTS "${this.schema}" CASCADE`);
     this.ready = null;
   }
 
   async load(): Promise<Partial<OfficeData> | null> {
     const db = await this.db();
     const { rows } = await db.query<{ collection: string; data: unknown }>(
-      "SELECT collection, data FROM office_docs WHERE collection <> 'leads_archive'");
+      this.q("SELECT collection, data FROM office_docs WHERE collection <> 'leads_archive'"));
     if (!rows.length) return null;
     const by = (c: string) => rows.filter((r) => r.collection === c).map((r) => r.data);
     const meta = (by("meta")[0] ?? {}) as Partial<Pick<OfficeData, "policy" | "counters" | "suppression" | "jarvis" | "reports">>;
-    const ev = await db.query("SELECT * FROM office_events ORDER BY ts DESC, tick DESC LIMIT $1", [EVENT_RETENTION]);
+    const ev = await db.query(this.q("SELECT * FROM office_events ORDER BY ts DESC, tick DESC LIMIT $1"), [EVENT_RETENTION]);
     const leads = (by("leads") as OfficeData["leads"]).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return {
       agents: by("agents") as OfficeData["agents"],
@@ -148,10 +169,10 @@ export class PostgresAdapter implements PersistenceAdapter {
       // Upsert por lotes: una sola sentencia por colección
       const upsert = async (collection: string, docs: { id: string }[]) => {
         if (!docs.length) return;
-        await client.query(
+        await client.query(this.q(
           `INSERT INTO office_docs (collection, id, data)
            SELECT $1, x->>'id', x FROM jsonb_array_elements($2::jsonb) AS x
-           ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
+           ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`),
           [collection, JSON.stringify(docs)]);
       };
       await upsert("agents", data.agents);
@@ -163,24 +184,24 @@ export class PostgresAdapter implements PersistenceAdapter {
       await upsert("clients", data.clients);
       // Decisiones: se sincroniza el conjunto exacto (la autonomía poda las resueltas antiguas)
       await upsert("decisions", data.decisions);
-      await client.query("DELETE FROM office_docs WHERE collection='decisions' AND NOT (id = ANY($1))", [data.decisions.map((x) => x.id)]);
+      await client.query(this.q("DELETE FROM office_docs WHERE collection='decisions' AND NOT (id = ANY($1))"), [data.decisions.map((x) => x.id)]);
       if (meta.deletedBrainIds.length) {
-        await client.query("DELETE FROM office_docs WHERE collection='brain' AND id = ANY($1)", [meta.deletedBrainIds]);
+        await client.query(this.q("DELETE FROM office_docs WHERE collection='brain' AND id = ANY($1)"), [meta.deletedBrainIds]);
       }
       if (meta.archivedLeadIds.length) {
-        await client.query(
+        await client.query(this.q(
           `INSERT INTO office_docs (collection, id, data)
              SELECT 'leads_archive', id, data FROM office_docs WHERE collection='leads' AND id = ANY($1)
-           ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data`, [meta.archivedLeadIds]);
-        await client.query("DELETE FROM office_docs WHERE collection='leads' AND id = ANY($1)", [meta.archivedLeadIds]);
+           ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data`), [meta.archivedLeadIds]);
+        await client.query(this.q("DELETE FROM office_docs WHERE collection='leads' AND id = ANY($1)"), [meta.archivedLeadIds]);
       }
       if (meta.newEvents.length) {
-        await client.query(
+        await client.query(this.q(
           `INSERT INTO office_events (id, tick, ts, agent_id, type, message, payload, cost_usd, tokens)
            SELECT e.id, e.tick, e."timestamp", e."agentId", e.type, e.message, e.payload, e."costUsd", e.tokens
            FROM jsonb_to_recordset($1::jsonb) AS e(id text, tick int, "timestamp" timestamptz, "agentId" text, type text,
              message text, payload jsonb, "costUsd" double precision, tokens int)
-           ON CONFLICT (id) DO NOTHING`, [JSON.stringify(meta.newEvents)]);
+           ON CONFLICT (id) DO NOTHING`), [JSON.stringify(meta.newEvents)]);
       }
       await client.query("COMMIT");
     } catch (err) {
@@ -193,8 +214,44 @@ export class PostgresAdapter implements PersistenceAdapter {
 
   async clear(): Promise<void> {
     const db = await this.db();
-    await db.query("TRUNCATE office_docs, office_events");
+    await db.query(this.q("TRUNCATE office_docs, office_events"));
   }
+}
+
+// Un pool por cadena de conexión, compartido por todos los espacios de trabajo (con recuento de uso)
+const g = globalThis as unknown as { __pgPools?: Map<string, { pool: Promise<import("pg").Pool>; refs: number }> };
+async function sharedPool(url: string): Promise<import("pg").Pool> {
+  g.__pgPools ??= new Map();
+  let entry = g.__pgPools.get(url);
+  if (!entry) {
+    entry = { refs: 0, pool: import("pg").then(({ Pool }) => new Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX ?? 10) })) };
+    g.__pgPools.set(url, entry);
+  }
+  entry.refs += 1;
+  return entry.pool;
+}
+async function releasePool(url: string): Promise<void> {
+  const entry = g.__pgPools?.get(url);
+  if (!entry) return;
+  entry.refs -= 1;
+  if (entry.refs <= 0) { g.__pgPools!.delete(url); await (await entry.pool).end(); }
+}
+
+/** Adaptador de un espacio de trabajo: fichero propio en JSON o esquema propio en PostgreSQL. */
+export function adapterForWorkspace(workspaceId: string): PersistenceAdapter {
+  if (!/^[a-z0-9_]{3,40}$/.test(workspaceId)) throw new Error("Identificador de espacio no válido");
+  const driver = process.env.STORAGE_DRIVER ?? "json";
+  if (driver === "postgres") {
+    const url = process.env.DATABASE_URL;
+    if (!url) throw new Error("STORAGE_DRIVER=postgres requiere DATABASE_URL");
+    return new PostgresAdapter(url, `ws_${workspaceId}`);
+  }
+  if (driver === "memory") return new MemoryAdapter();
+  return new JsonFileAdapter(path.join(dataDir(), "workspaces", `${workspaceId}.json`));
+}
+
+export function dataDir(): string {
+  return process.env.DATA_DIR ?? (process.env.DATA_FILE ? path.dirname(process.env.DATA_FILE) : path.join(process.cwd(), "data"));
 }
 
 export function adapterFromEnv(): PersistenceAdapter {
