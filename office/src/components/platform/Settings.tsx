@@ -246,6 +246,7 @@ function TeamTab({ me }: { me: Me }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"member" | "admin" | "viewer">("member");
   const [link, setLink] = useState<string | null>(null);
+  const [invited, setInvited] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const load = useCallback(async () => setData(await (await fetch("/api/workspace/members", { cache: "no-store" })).json()), []);
   useEffect(() => { void load(); }, [load]);
@@ -277,15 +278,18 @@ function TeamTab({ me }: { me: Me }) {
           ))}
         </ul>
       </Card>
-      <Card title="Invitar a alguien" desc="Se genera un enlace personal de un solo uso, válido 7 días. Envíalo por el canal que prefieras.">
+      <Card title="Invitar a alguien" desc="Le enviamos por email un enlace personal de un solo uso, válido 7 días.">
         <div className="flex flex-wrap gap-2">
           <input aria-label="Email de la persona" className={`${inputCls} max-w-xs`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="persona@empresa.com" />
           <select aria-label="Rol" className="rounded-lg border border-line bg-panel-2 px-2" value={role} onChange={(e) => setRole(e.target.value as typeof role)}>
             <option value="member">Operador</option><option value="admin">Administrador</option><option value="viewer">Solo lectura</option>
           </select>
-          <Button variant="primary" onClick={() => void run(async () => { const r = await postJson<{ inviteUrl: string }>("/api/workspace/members", "POST", { email, role }); setLink(r.inviteUrl); setEmail(""); })}>Crear invitación</Button>
+          <Button variant="primary" onClick={() => void run(async () => { const r = await postJson<{ inviteUrl: string; emailed: boolean }>("/api/workspace/members", "POST", { email, role }); setLink(r.inviteUrl); setInvited(r.emailed ? email : null); setEmail(""); })}>Invitar</Button>
         </div>
-        {link && <p className="mt-3 break-all rounded-lg border border-accent/40 bg-accent/10 p-2 font-mono text-xs" data-testid="invite-link">{link}</p>}
+        {link && <div className="mt-3 space-y-1 text-xs">
+          <p>{invited ? `Invitación enviada por email a ${invited}. También puedes compartir el enlace:` : "No se pudo enviar el email: comparte tú este enlace."}</p>
+          <p className="break-all rounded-lg border border-accent/40 bg-accent/10 p-2 font-mono" data-testid="invite-link">{link}</p>
+        </div>}
         <Notice msg={msg} />
       </Card>
     </>

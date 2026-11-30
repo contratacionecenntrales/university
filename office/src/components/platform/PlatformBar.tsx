@@ -28,6 +28,11 @@ export function PlatformBar({ me, active = "office" }: { me: Me; active?: "offic
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
+  const resendVerify = async () => {
+    try { await postJson("/api/auth/verify", "POST"); setVerifyMsg("Enlace enviado: revisa tu correo (también la carpeta de spam)."); }
+    catch (e) { setVerifyMsg((e as Error).message); }
+  };
 
   const switchTo = async (id: string) => {
     if (id === "__new_live") { setCreating("live"); setName(""); return; }
@@ -73,6 +78,12 @@ export function PlatformBar({ me, active = "office" }: { me: Me; active?: "offic
           <Button onClick={() => void logout()}>Salir</Button>
         </nav>
       </div>
+      {!me.user.emailVerified && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-accent/30 bg-accent/10 px-4 py-1.5 text-xs" role="status" data-testid="verify-banner">
+          <span>Confirma tu email ({me.user.email}) con el enlace que te enviamos: lo necesitas para elegir plan y recuperar la cuenta.</span>
+          {verifyMsg ? <span className="text-muted">{verifyMsg}</span> : <button className="font-semibold text-accent underline" onClick={() => void resendVerify()}>Reenviar enlace</button>}
+        </div>
+      )}
       {w && !w.usable.ok && (
         <div className="border-b border-paused/40 bg-paused/10 px-4 py-2 text-sm text-paused" role="alert">
           {w.usable.reason} {can("billing") && <Link className="underline" href="/app/settings?tab=billing">Ir a facturación</Link>}

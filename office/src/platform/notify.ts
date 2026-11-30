@@ -1,0 +1,59 @@
+// Envío de los emails de la plataforma con los enlaces correctos (URL pública configurada o la de la petición).
+import { sendMail } from "./email";
+import { templates } from "./email-templates";
+import type { Platform } from "./service";
+import { ROLE_LABEL, type Role } from "./types";
+
+/**
+ * URL pública de la plataforma para enlaces (emails, webhooks, Stripe). En producción define PUBLIC_URL;
+ * si no, se usa el host real de la petición (cabeceras Host / X-Forwarded-*).
+ */
+export function publicOrigin(req?: Request): string {
+  const env = process.env.PUBLIC_URL?.replace(/\/$/, "");
+  if (env) return env;
+  if (!req) return "http://localhost:3000";
+  const host = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]!.trim();
+  const proto = (req.headers.get("x-forwarded-proto") ?? new URL(req.url).protocol.replace(":", "")).split(",")[0]!.trim();
+  return /^[a-z0-9.\-]+(:\d+)?$|^\[[0-9a-f:]+\](:\d+)?$/i.test(host) ? `${proto === "https" ? "https" : "http"}://${host}` : new URL(req.url).origin;
+}
+
+/**
+ * URL para los enlaces de los EMAILS. En producción solo vale PUBLIC_URL: construirla con la cabecera Host
+ * permitiría que alguien pidiera una recuperación de contraseña con un host falso y el enlace apuntara a su dominio.
+ */
+export function emailOrigin(req?: Request): string {
+  const env = process.env.PUBLIC_URL?.replace(/\/$/, "");
+  if (env) return env;
+  if (process.env.NODE_ENV === "production") throw new Error("Define PUBLIC_URL para enviar emails con enlaces");
+  return publicOrigin(req);
+}
+
+export const notify = {
+  verify: (to: string, name: string, token: string, origin: string) => sendMail(templates.verify(to, name, `${origin}/verify-email/${token}`)),
+  reset: (to: string, name: string, token: string, origin: string) => sendMail(templates.reset(to, name, `${origin}/reset-password/${token}`)),
+  invite: (to: string, inviter: string, workspace: string, role: Role, url: string) => sendMail(templates.invite(to, inviter, workspace, ROLE_LABEL[role].toLowerCase(), url)),
+  passwordChanged: (to: string, name: string) => sendMail(templates.passwordChanged(to, name)),
+  async paymentFailed(p: Platform, workspaceId: string, origin: string) {
+    const ws = await p.store.read((d) => d.workspaces.find((w) => w.id === workspaceId) ?? null);
+    if (!ws) return 0;
+    const to = await p.billingContacts(workspaceId);
+    for (const t of to) await sendMail(templates.paymentFailed(t, ws.name, `${origin}/app/settings?tab=billing`));
+    await p.markNotice(workspaceId, "paymentFailedAt");
+    return to.length;
+  },
+};
+
+/** Avisos programados (se ejecuta cada hora): fin de prueba próximo y prueba terminada. */
+export async function runBillingNotices(p: Platform, origin?: string, now = new Date()): Promise<number> {
+  try { origin ??= emailOrigin(); } catch (e) { console.error("[email]", (e as Error).message); return 0; }
+  const due = await p.dueNotices(now);
+  let sent = 0;
+  for (const n of due) {
+    const url = `${origin}/app/settings?tab=billing`;
+    for (const to of n.to) {
+      const ok = await sendMail(n.kind === "trial_ending" ? templates.trialEnding(to, n.workspace, n.days, url) : templates.trialEnded(to, n.workspace, url));
+      if (ok) sent += 1;
+    }
+  }
+  return sent;
+}

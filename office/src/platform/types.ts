@@ -26,6 +26,18 @@ export interface User {
   lastLoginAt: string | null;
   superAdmin: boolean;
   disabled: boolean;
+  /** Fecha de verificación del email (null = sin verificar). */
+  emailVerifiedAt?: string | null;
+}
+
+/** Tokens de un solo uso (verificar email, restablecer contraseña). Se guarda solo su sha256. */
+export interface OneTimeToken {
+  id: string;
+  userId: string;
+  kind: "verify" | "reset";
+  createdAt: string;
+  expiresAt: string;
+  usedAt: string | null;
 }
 
 export interface Workspace {
@@ -45,6 +57,8 @@ export interface Workspace {
   profile: { sector?: string; website?: string; country?: string; leadSources?: string[] };
   onboardingDone: boolean;
   billing: { stripeCustomerId?: string; stripeSubscriptionId?: string; currentPeriodEnd?: string | null };
+  /** Avisos por email ya enviados (para no repetirlos). */
+  notices?: { trialEndingAt?: string; trialEndedAt?: string; paymentFailedAt?: string };
 }
 
 export interface Membership {
@@ -100,12 +114,13 @@ export interface PlatformData {
   audit: AuditEntry[];
   /** Ids de eventos de Stripe ya procesados (idempotencia). */
   stripeEvents: string[];
+  tokens: OneTimeToken[];
 }
 
 export function emptyPlatform(): PlatformData {
-  return { version: 1, users: [], workspaces: [], memberships: [], invites: [], sessions: [], credentials: {}, audit: [], stripeEvents: [] };
+  return { version: 1, users: [], workspaces: [], memberships: [], invites: [], sessions: [], credentials: {}, audit: [], stripeEvents: [], tokens: [] };
 }
 
 /** Vista pública de un usuario (nunca incluye el hash de la contraseña). */
-export type PublicUser = Pick<User, "id" | "email" | "name" | "superAdmin">;
-export const publicUser = (u: User): PublicUser => ({ id: u.id, email: u.email, name: u.name, superAdmin: u.superAdmin });
+export type PublicUser = Pick<User, "id" | "email" | "name" | "superAdmin"> & { emailVerified: boolean };
+export const publicUser = (u: User): PublicUser => ({ id: u.id, email: u.email, name: u.name, superAdmin: u.superAdmin, emailVerified: !!u.emailVerifiedAt });

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getEngines } from "@/platform/engines";
+import { emailOrigin, notify } from "@/platform/notify";
 import { getPlatform } from "@/platform/service";
 import { applyStripeEvent, verifyStripeSignature } from "@/platform/stripe";
 
@@ -19,6 +20,9 @@ export async function POST(req: Request) {
     const event = JSON.parse(payload) as Parameters<typeof applyStripeEvent>[1];
     const wsId = await applyStripeEvent(getPlatform(), event);
     if (wsId) await getEngines().refresh(wsId);
+    if (wsId && event.type === "invoice.payment_failed") {
+      try { await notify.paymentFailed(getPlatform(), wsId, emailOrigin(req)); } catch (e) { console.error("[email] aviso de pago fallido no enviado:", (e as Error).message); }
+    }
     return NextResponse.json({ received: true });
   } catch (e) {
     console.error("[stripe] error procesando evento", e);

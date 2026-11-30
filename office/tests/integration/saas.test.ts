@@ -1,6 +1,8 @@
 // Plataforma SaaS sobre el servidor de producción: aislamiento entre empresas, roles, real vs demo,
 // conexiones, plan, facturación con Stripe (webhook firmado), consola de plataforma y alta completa en el navegador.
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { createServer, type Server } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
@@ -182,6 +184,62 @@ describe("datos (RGPD)", () => {
   });
 });
 
+const outbox = () => {
+  try {
+    return readFileSync(path.join(s.dataDir, "outbox.jsonl"), "utf8").split("\n").filter(Boolean)
+      .map((l) => JSON.parse(l) as { to: string; tag: string; subject: string; text: string });
+  } catch { return []; }
+};
+const linkIn = (text: string, route: string) => text.match(new RegExp(`https?://[^\\s]+/${route}/[A-Za-z0-9_-]+`))?.[0] ?? "";
+
+describe("emails de la plataforma", () => {
+  it("el alta envía la verificación; el enlace verifica la cuenta y no se puede reutilizar", async () => {
+    const mail = outbox().find((m) => m.to === s.email && m.tag === "verify")!;
+    expect(mail).toBeTruthy();
+    const url = linkIn(mail.text, "verify-email");
+    expect(url).toContain(`${s.url}/verify-email/`);
+    expect((await json<{ user: { emailVerified: boolean } }>(await s.api("/api/auth/me"))).user.emailVerified).toBe(false);
+    const page = await fetch(url);
+    expect(await page.text()).toContain("Email confirmado");
+    expect((await json<{ user: { emailVerified: boolean } }>(await s.api("/api/auth/me"))).user.emailVerified).toBe(true);
+    expect(await (await fetch(url)).text()).toContain("Enlace no válido");
+  });
+
+  it("recuperar contraseña: respuesta idéntica exista o no la cuenta; el enlace cambia la clave y cierra sesiones", async () => {
+    const acc = await s.signup({ kind: "demo" });
+    const r1 = await json<{ message: string }>(await s.api("/api/auth/forgot", { method: "POST", json: { email: "nadie@nada.test" }, cookie: "" }));
+    const r2 = await json<{ message: string }>(await s.api("/api/auth/forgot", { method: "POST", json: { email: acc.email }, cookie: "" }));
+    expect(r1).toEqual(r2);
+    expect(outbox().some((m) => m.to === "nadie@nada.test")).toBe(false);
+    const mail = outbox().filter((m) => m.to === acc.email && m.tag === "reset").at(-1)!;
+    const token = linkIn(mail.text, "reset-password").split("/").pop()!;
+    expect((await fetch(`${s.url}/reset-password/${token}`)).status).toBe(200);
+    expect((await s.api("/api/auth/reset", { method: "POST", json: { token, password: "nueva-clave-segura-8" }, cookie: "" })).status).toBe(200);
+    expect((await s.api("/api/auth/me", { cookie: acc.cookie })).status).toBe(401); // sesiones cerradas
+    expect((await s.api("/api/auth/reset", { method: "POST", json: { token, password: "otra-clave-segura-9" }, cookie: "" })).status).toBe(400);
+    await s.login(acc.email, "nueva-clave-segura-8");
+    expect(outbox().filter((m) => m.to === acc.email).map((m) => m.tag)).toContain("password_changed");
+  });
+
+  it("las invitaciones se envían por email con el enlace", async () => {
+    const r = await json<{ inviteUrl: string; emailed: boolean }>(await s.api("/api/workspace/members", { method: "POST", json: { email: "Nueva.Persona@Empresa.test", role: "member" } }));
+    expect(r.emailed).toBe(true);
+    const mail = outbox().filter((m) => m.tag === "invite").at(-1)!;
+    expect(mail.to).toBe("nueva.persona@empresa.test");
+    expect(mail.text).toContain(r.inviteUrl);
+  });
+
+  it("pago fallido en Stripe: email al propietario", async () => {
+    const event = { id: "evt_fail_1", type: "invoice.payment_failed", data: { object: { customer: "cus_1", subscription: "sub_1" } } };
+    const payload = JSON.stringify(event);
+    const t = Math.floor(Date.now() / 1000);
+    const sig = `t=${t},v1=${createHmac("sha256", STRIPE_WEBHOOK_SECRET).update(`${t}.${payload}`).digest("hex")}`;
+    expect((await fetch(`${s.url}/api/billing/webhook`, { method: "POST", headers: { "content-type": "application/json", "stripe-signature": sig }, body: payload })).status).toBe(200);
+    expect(outbox().filter((m) => m.tag === "payment_failed").map((m) => m.to)).toContain(s.email);
+    expect((await json<{ current: { status: string } }>(await s.api("/api/auth/me"))).current.status).toBe("past_due");
+  });
+});
+
 describe("navegador: alta completa", () => {
   let browser: Browser;
   beforeAll(async () => { browser = await chromium.launch(); });
@@ -225,6 +283,21 @@ describe("navegador: alta completa", () => {
     // Salir
     await page.getByRole("button", { name: "Salir" }).click();
     await page.waitForURL(/\/login/);
+    // ¿Olvidaste tu contraseña? → email → nueva contraseña → entrar
+    await page.getByRole("link", { name: "¿Olvidaste tu contraseña?" }).click();
+    await page.getByLabel("Email de tu cuenta").fill("marta@clinica-norte.test");
+    await page.getByRole("button", { name: "Enviar enlace" }).click();
+    await expect.poll(() => page.getByRole("status").textContent()).toMatch(/Si existe una cuenta/);
+    const resetUrl = linkIn(outbox().filter((m) => m.to === "marta@clinica-norte.test" && m.tag === "reset").at(-1)!.text, "reset-password");
+    await page.goto(resetUrl);
+    await page.getByLabel("Contraseña nueva").fill("otra-clave-segura-77");
+    await page.getByLabel("Repite la contraseña").fill("otra-clave-segura-77");
+    await page.getByRole("button", { name: "Cambiar contraseña" }).click();
+    await page.getByTestId("reset-done").click();
+    await page.getByLabel("Email de trabajo").fill("marta@clinica-norte.test");
+    await page.getByLabel("Contraseña", { exact: true }).fill("otra-clave-segura-77");
+    await page.getByRole("button", { name: "Entrar" }).click();
+    await page.waitForURL(/\/app/);
     expect(errors).toEqual([]);
     await ctx.close();
   }, 90_000);

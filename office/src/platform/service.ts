@@ -17,6 +17,8 @@ export class PlatformError extends Error {
 }
 
 const SESSION_DAYS = 30;
+const VERIFY_HOURS = 48;
+const RESET_HOURS = 1;
 const INVITE_DAYS = 7;
 const DAY = 86_400_000;
 const nowIso = () => new Date().toISOString();
@@ -58,6 +60,7 @@ export class Platform {
   readonly store: PlatformStore;
   private loginLimiter = new RateLimiter(10, 15 * 60_000);
   private signupLimiter = new RateLimiter(20, 60 * 60_000);
+  private mailLimiter = new RateLimiter(5, 60 * 60_000);
 
   constructor(store = new PlatformStore()) { this.store = store; }
 
@@ -75,7 +78,9 @@ export class Platform {
     return this.store.mutate((d) => {
       if (d.users.some((u) => u.email === email)) throw new PlatformError("Ya existe una cuenta con ese email: inicia sesión", 409);
       const user: User = { id: newId("u"), email, name, passwordHash, createdAt: nowIso(), lastLoginAt: nowIso(),
-        superAdmin: isSuperAdminEmail(email), disabled: false };
+        superAdmin: isSuperAdminEmail(email), disabled: false,
+        // Quien entra con una invitación ya ha demostrado que recibe correo en ese email
+        emailVerifiedAt: input.inviteToken ? nowIso() : null };
       d.users.push(user);
       let workspace: Workspace | null = null;
       if (input.inviteToken) {
@@ -86,8 +91,9 @@ export class Platform {
         workspace = createWorkspaceIn(d, user.id, company, input.kind ?? "live");
       }
       const token = createSessionIn(d, user.id, workspace.id, meta);
+      const verifyToken = user.emailVerifiedAt ? null : createTokenIn(d, user.id, "verify", VERIFY_HOURS);
       audit(d, { workspaceId: workspace.id, userId: user.id, action: "auth.signup", ip: meta.ip });
-      return { user: publicUser(user), workspace, token };
+      return { user: publicUser(user), workspace, token, verifyToken };
     });
   }
 
@@ -138,6 +144,114 @@ export class Platform {
       });
     }
     return { session: found.s, user: publicUser(found.u) };
+  }
+
+  // ================================================================ verificación y recuperación
+
+  /** Nuevo enlace de verificación (máx. 5 por hora). Devuelve null si ya está verificado. */
+  async requestEmailVerification(userId: string): Promise<{ token: string; email: string; name: string } | null> {
+    if (!this.mailLimiter.hit(`verify:${userId}`)) throw new PlatformError("Ya te hemos enviado varios enlaces: revisa tu correo (también spam) o espera un poco.", 429);
+    return this.store.mutate((d) => {
+      const u = d.users.find((x) => x.id === userId);
+      if (!u || u.emailVerifiedAt) return null;
+      return { token: createTokenIn(d, u.id, "verify", VERIFY_HOURS), email: u.email, name: u.name };
+    });
+  }
+
+  async verifyEmail(token: string): Promise<{ ok: boolean; email?: string }> {
+    if (!token || token.length > 200) return { ok: false };
+    return this.store.mutate((d) => {
+      const t = useTokenIn(d, token, "verify");
+      if (!t) return { ok: false };
+      const u = d.users.find((x) => x.id === t.userId);
+      if (!u) return { ok: false };
+      u.emailVerifiedAt ??= nowIso();
+      audit(d, { workspaceId: null, userId: u.id, action: "auth.email_verified" });
+      return { ok: true, email: u.email };
+    });
+  }
+
+  /**
+   * Solicitud de restablecimiento. Por seguridad la respuesta pública es siempre la misma exista o no la cuenta;
+   * aquí devuelve los datos para enviar el email solo si la cuenta existe y está activa.
+   */
+  async requestPasswordReset(emailIn: string, meta: RequestMeta = {}): Promise<{ token: string; email: string; name: string } | null> {
+    const email = normEmail(emailIn);
+    if (!this.mailLimiter.hit(`reset:${email}`) || !this.mailLimiter.hit(`reset-ip:${meta.ip ?? "?"}`)) return null; // silencioso
+    return this.store.mutate((d) => {
+      const u = d.users.find((x) => x.email === email);
+      if (!u || u.disabled) return null;
+      // Un único enlace válido a la vez
+      d.tokens = d.tokens.filter((t) => !(t.userId === u.id && t.kind === "reset" && !t.usedAt));
+      audit(d, { workspaceId: null, userId: u.id, action: "auth.reset_requested", ip: meta.ip });
+      return { token: createTokenIn(d, u.id, "reset", RESET_HOURS), email: u.email, name: u.name };
+    });
+  }
+
+  async resetTokenValid(token: string): Promise<boolean> {
+    if (!token || token.length > 200) return false;
+    const id = sha256(token);
+    return this.store.read((d) => d.tokens.some((t) => t.id === id && t.kind === "reset" && !t.usedAt && new Date(t.expiresAt) > new Date()));
+  }
+
+  /** Cambia la contraseña con un enlace de recuperación y cierra TODAS las sesiones. */
+  async resetPassword(token: string, next: string): Promise<{ email: string; name: string }> {
+    const problem = passwordProblem(next);
+    if (problem) throw new PlatformError(problem);
+    const hash = await hashPassword(next);
+    return this.store.mutate((d) => {
+      const t = useTokenIn(d, token, "reset");
+      if (!t) throw new PlatformError("El enlace no es válido o ha caducado: pide otro", 400);
+      const u = d.users.find((x) => x.id === t.userId)!;
+      u.passwordHash = hash;
+      u.emailVerifiedAt ??= nowIso(); // ha demostrado que recibe correo en esa dirección
+      d.sessions = d.sessions.filter((s) => s.userId !== u.id);
+      audit(d, { workspaceId: null, userId: u.id, action: "auth.password_reset" });
+      return { email: u.email, name: u.name };
+    });
+  }
+
+  async userContact(userId: string) {
+    return this.store.read((d) => { const u = d.users.find((x) => x.id === userId); return u ? { email: u.email, name: u.name } : null; });
+  }
+
+  /** Emails de quienes gestionan la facturación de un espacio (propietarios). */
+  async billingContacts(workspaceId: string): Promise<string[]> {
+    return this.store.read((d) => d.memberships.filter((m) => m.workspaceId === workspaceId && m.role === "owner")
+      .map((m) => d.users.find((u) => u.id === m.userId)).filter((u): u is User => !!u && !u.disabled).map((u) => u.email));
+  }
+
+  /**
+   * Avisos programados de facturación: prueba que termina en ≤3 días y prueba terminada. Cada aviso se envía una
+   * sola vez por espacio. Devuelve los que hay que enviar (los marca como enviados).
+   */
+  async dueNotices(now = new Date()): Promise<{ kind: "trial_ending" | "trial_ended"; workspaceId: string; workspace: string; days: number; to: string[] }[]> {
+    return this.store.mutate((d) => {
+      const out: { kind: "trial_ending" | "trial_ended"; workspaceId: string; workspace: string; days: number; to: string[] }[] = [];
+      for (const w of d.workspaces) {
+        if (w.kind !== "live" || w.status !== "trialing" || !w.trialEndsAt || w.suspended) continue;
+        w.notices ??= {};
+        const ms = new Date(w.trialEndsAt).getTime() - now.getTime();
+        const to = d.memberships.filter((m) => m.workspaceId === w.id && m.role === "owner")
+          .map((m) => d.users.find((u) => u.id === m.userId)).filter((u): u is User => !!u && !u.disabled).map((u) => u.email);
+        if (!to.length) continue;
+        if (ms <= 0 && !w.notices.trialEndedAt) {
+          w.notices.trialEndedAt = now.toISOString();
+          out.push({ kind: "trial_ended", workspaceId: w.id, workspace: w.name, days: 0, to });
+        } else if (ms > 0 && ms <= 3 * DAY && !w.notices.trialEndingAt) {
+          w.notices.trialEndingAt = now.toISOString();
+          out.push({ kind: "trial_ending", workspaceId: w.id, workspace: w.name, days: Math.max(1, Math.ceil(ms / DAY)), to });
+        }
+      }
+      return out;
+    });
+  }
+
+  async markNotice(workspaceId: string, key: "paymentFailedAt") {
+    await this.store.mutate((d) => {
+      const w = d.workspaces.find((x) => x.id === workspaceId);
+      if (w) (w.notices ??= {})[key] = nowIso();
+    });
   }
 
   async changePassword(userId: string, current: string, next: string, keepSessionId: string) {
@@ -262,7 +376,7 @@ export class Platform {
     }));
   }
 
-  /** Crea una invitación y devuelve el token (para el enlace). */
+  /** Crea una invitación y devuelve el token (para el enlace y el email). */
   async invite(ctx: AccessContext, emailIn: string, role: Exclude<Role, "owner">) {
     const email = normEmail(emailIn);
     if (!EMAIL_RE.test(email)) throw new PlatformError("Email no válido");
@@ -529,6 +643,25 @@ function acceptInviteIn(d: PlatformData, token: string, user: User): Workspace {
   inv.acceptedAt = nowIso();
   audit(d, { workspaceId: w.id, userId: user.id, action: "team.joined", detail: { role: inv.role } });
   return w;
+}
+
+function createTokenIn(d: PlatformData, userId: string, kind: "verify" | "reset", hours: number): string {
+  const token = newToken();
+  const now = Date.now();
+  d.tokens ??= [];
+  // Limpieza de tokens caducados o usados
+  d.tokens = d.tokens.filter((t) => !t.usedAt && new Date(t.expiresAt).getTime() > now);
+  d.tokens.push({ id: sha256(token), userId, kind, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + hours * 3_600_000).toISOString(), usedAt: null });
+  return token;
+}
+
+/** Marca un token como usado si es válido (un solo uso). */
+function useTokenIn(d: PlatformData, token: string, kind: "verify" | "reset") {
+  const id = sha256(token);
+  const t = (d.tokens ?? []).find((x) => x.id === id && x.kind === kind);
+  if (!t || t.usedAt || new Date(t.expiresAt) < new Date()) return null;
+  t.usedAt = nowIso();
+  return t;
 }
 
 function countOwners(d: PlatformData, workspaceId: string) {

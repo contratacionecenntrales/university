@@ -60,6 +60,7 @@ export function AuthForm({ mode, next, invite }: { mode: Mode; next?: string; in
             aria-describedby={mode === "signup" ? "pw-hint" : undefined} />
         </label>
         {mode === "signup" && <p id="pw-hint" className="text-xs text-muted">Mínimo 10 caracteres, con letras y números.</p>}
+        {mode === "login" && <p className="text-right text-xs"><Link className="text-accent underline" href="/forgot-password">¿Olvidaste tu contraseña?</Link></p>}
       </div>
       {mode === "signup" && !invite && (
         <>

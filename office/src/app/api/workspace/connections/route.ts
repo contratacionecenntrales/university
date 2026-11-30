@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { connectorStatuses } from "@/connectors";
+import { publicOrigin } from "@/platform/notify";
 import { body, handle } from "@/lib/http";
 import { getEngines } from "@/platform/engines";
 import { requireAccess, workspaceEngine } from "@/platform/http";
@@ -14,7 +15,7 @@ export function GET(req: Request) {
   return handle(async () => {
     const { engine, access } = await workspaceEngine(req, "configure");
     const p = getPlatform();
-    const origin = process.env.PUBLIC_URL ?? new URL(req.url).origin;
+    const origin = publicOrigin(req);
     const ws = await p.store.read((d) => d.workspaces.find((w) => w.id === access.workspace.id)!);
     return {
       kind: ws.kind,

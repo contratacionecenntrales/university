@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { body, handle } from "@/lib/http";
 import { requireAccess } from "@/platform/http";
+import { emailOrigin, notify, publicOrigin } from "@/platform/notify";
 import { getPlatform } from "@/platform/service";
 
 export const dynamic = "force-dynamic";
@@ -19,8 +20,12 @@ export function POST(req: Request) {
     const ctx = await requireAccess(req, "configure");
     const b = await body(req, Invite);
     const token = await getPlatform().invite(ctx, b.email, b.role);
-    const origin = process.env.PUBLIC_URL ?? new URL(req.url).origin;
-    return { inviteUrl: `${origin}/invite/${token}` };
+    let origin: string | null = null;
+    try { origin = emailOrigin(req); } catch (e) { console.error("[email]", (e as Error).message); }
+    // Sin URL pública fiable no se envía email; el enlace se muestra solo a quien invita (sesión autenticada)
+    const inviteUrl = `${origin ?? publicOrigin(req)}/invite/${token}`;
+    const emailed = origin ? await notify.invite(b.email.trim().toLowerCase(), ctx.user.name, ctx.workspace.name, b.role, inviteUrl) : false;
+    return { inviteUrl, emailed };
   });
 }
 
