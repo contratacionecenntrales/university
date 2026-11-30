@@ -1,0 +1,104 @@
+{
+  "name": "Atlas · Agente de voz (Vapi)",
+  "nodes": [
+    {
+      "id": "134d51f4-09fc-5690-9aa5-64b358e60eb4",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "3acc5f22-123a-5d3e-8adf-408dc11c9fbd",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "atlas-voice",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a756c522-d129-5821-823e-a49509ebae40",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',\n  VAPI_API_KEY: 'xxxxxxxx',\n  ASSISTANT_ID: 'asst_xxx',                     // asistente de Vapi (debe presentarse como IA al empezar)\n  PHONE_NUMBER_ID: 'pn_xxx',                    // número de salida en Vapi\n  BASE_URL: 'https://api.vapi.ai',\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  if (!body.phone) return reply(400, { error: 'Falta el teléfono' });\n  const r = await http({\n    method: 'POST', url: `${CONFIG.BASE_URL}/call`,\n    headers: { Authorization: `Bearer ${CONFIG.VAPI_API_KEY}` },\n    body: { assistantId: CONFIG.ASSISTANT_ID, phoneNumberId: CONFIG.PHONE_NUMBER_ID,\n      customer: { number: String(body.phone).replace(/[^+0-9]/g, ''), name: body.contact || body.company || undefined },\n      assistantOverrides: { variableValues: { company: body.company || '', contact: body.contact || '', script: body.script || '' } },\n      metadata: { leadId: String(body.leadId || '') } },\n  });\n  return reply(200, { ok: true, callId: r.id || null });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "6175e398-5e5a-5cc6-8f3e-31ae72be58a4",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "2a595576-41c2-56e2-9ec7-6a6536aa0845",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## Atlas · Agente de voz (Vapi)\nVoz. La plataforma envía {leadId, phone, contact, company, script}; Vapi hace la llamada. El resultado vuelve con el flujo «Resultado de llamada (Vapi)».\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "1abcb4b135895e48",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

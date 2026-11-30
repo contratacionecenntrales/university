@@ -1,0 +1,104 @@
+{
+  "name": "Atlas · Resultado de llamada (Vapi → plataforma)",
+  "nodes": [
+    {
+      "id": "92f3b9b4-aab0-55ff-a83a-01499341c3b8",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "d9a9034c-8876-5a64-b305-2a9b29bd387d",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "atlas-voice-result",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "d78c18b8-f279-5d39-90e8-49ff0e52cbb2",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',                                    // vacío: Vapi no envía Bearer; usa VAPI_SECRET si lo configuras en Vapi\n  VAPI_SECRET: '',                              // «Server URL secret» de Vapi (cabecera x-vapi-secret)\n  PLATFORM_EVENTS_URL: 'https://app.tu-dominio.com/api/webhooks/wXXXX/events', // Ajustes → Conexiones → Webhooks entrantes\n  PLATFORM_SECRET: 'xxxxxxxx',                  // secreto de los webhooks entrantes del espacio\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  if (CONFIG.VAPI_SECRET && h['x-vapi-secret'] !== CONFIG.VAPI_SECRET) return reply(401, { error: 'No autorizado' });\n  const msg = body.message || body;\n  if (msg.type !== 'end-of-call-report') return reply(200, { ignored: msg.type || 'desconocido' });\n  const leadId = msg.call?.metadata?.leadId || msg.metadata?.leadId;\n  if (!leadId) return reply(200, { ignored: 'sin leadId' });\n  const s = msg.analysis?.structuredData || {};\n  const ended = String(msg.endedReason || '');\n  // El asistente de Vapi debe rellenar structuredData.outcome: interested | not_interested | objection | do_not_call\n  let outcome = ['interested', 'not_interested', 'objection', 'do_not_call'].includes(s.outcome) ? s.outcome : null;\n  if (!outcome) outcome = /no-answer|did-not-answer|voicemail|busy|failed/i.test(ended) ? 'no_answer' : 'not_interested';\n  const event = { type: 'call', leadId, outcome, ...(outcome === 'objection' && s.objection ? { objection: String(s.objection).slice(0, 300) } : {}) };\n  await http({ method: 'POST', url: CONFIG.PLATFORM_EVENTS_URL, headers: { 'x-webhook-secret': CONFIG.PLATFORM_SECRET }, body: event });\n  return reply(200, { forwarded: event });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "0cbf2ea0-0df7-57f8-b8df-4352110935a1",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "c6287637-f753-58da-84ab-e2cd2116bb97",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## Atlas · Resultado de llamada (Vapi → plataforma)\nRecibe el informe de fin de llamada de Vapi (Server URL) y lo envía a la plataforma como evento «call».\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "f10b3f5570a95674",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

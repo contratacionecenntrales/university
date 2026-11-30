@@ -1,0 +1,104 @@
+{
+  "name": "Atlas · Fuente de leads (Apify)",
+  "nodes": [
+    {
+      "id": "d377fce3-5992-5c60-9a3c-9cc7b80a862d",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "016cd6c7-8068-538b-866a-9c8ac7b259ec",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "atlas-leads-apify",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a2e46e93-240a-5eef-adeb-b59e326d76bd",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',\n  APIFY_TOKEN: 'apify_api_xxx',\n  ACTOR: 'compass~crawler-google-places',       // actor de Apify (usuario~nombre)\n  // Entrada del actor por fuente; {max} se sustituye por el máximo pedido\n  INPUTS: {\n    principal: { searchStringsArray: ['clínica dental'], locationQuery: 'Madrid, España', maxCrawledPlacesPerSearch: '{max}', language: 'es' },\n  },\n  SECTOR: 'clínica dental',\n  BASE_URL: 'https://api.apify.com',\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  const max = Math.min(50, Math.max(1, Number(body.max) || 10));\n  const input = JSON.parse(JSON.stringify(CONFIG.INPUTS[body.source] || CONFIG.INPUTS.principal).replace(/\"\\{max\\}\"/g, String(max)));\n  const items = await http({\n    method: 'POST', url: `${CONFIG.BASE_URL}/v2/acts/${CONFIG.ACTOR}/run-sync-get-dataset-items`,\n    qs: { token: CONFIG.APIFY_TOKEN, limit: max }, body: input, timeout: 120000,\n  });\n  const leads = (Array.isArray(items) ? items : []).slice(0, max).map((x) => ({\n    company: x.title || x.name || x.companyName, sector: CONFIG.SECTOR, city: x.city || '',\n    phone: x.phone || x.phoneUnformatted || null, website: x.website || x.url || undefined,\n    email: (Array.isArray(x.emails) ? x.emails[0] : x.email) || null,\n  })).filter((l) => l.company);\n  return reply(200, { leads });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "d7abcfca-dafe-56cd-9f23-6c319c52daaf",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "c7a0e1d2-d809-5a0e-8ee1-c46d30d38aa5",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## Atlas · Fuente de leads (Apify)\nFuente de leads con cualquier actor de Apify (p. ej. Google Maps Scraper) en modo síncrono.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "558b2b934d715bcf",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

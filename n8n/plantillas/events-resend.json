@@ -1,0 +1,104 @@
+{
+  "name": "Atlas · Rebotes, quejas y respuestas → plataforma",
+  "nodes": [
+    {
+      "id": "7de2c68a-6c54-5178-b487-55a5cd3aa4ac",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "1565a1ff-a0cd-5cc4-b3bf-efddd2e5e1fe",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "atlas-events",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "d1099de6-cc05-5082-9570-c2e830dcee24",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',\n  PLATFORM_EVENTS_URL: 'https://app.tu-dominio.com/api/webhooks/wXXXX/events',\n  PLATFORM_SECRET: 'xxxxxxxx',\n  // Palabras que indican baja o rechazo en una respuesta\n  OPT_OUT: ['baja', 'no me escrib', 'no estoy interesad', 'eliminad', 'unsubscribe', 'stop'],\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  const send = (event) => http({ method: 'POST', url: CONFIG.PLATFORM_EVENTS_URL, headers: { 'x-webhook-secret': CONFIG.PLATFORM_SECRET }, body: event });\n  const email = (v) => String(Array.isArray(v) ? v[0] : v || '').replace(/^.*<([^>]+)>.*$/, '$1').trim().toLowerCase();\n  let event = null;\n  // Webhooks de Resend: { type: 'email.bounced' | 'email.complained', data: { to: [...] } }\n  if (body.type === 'email.bounced') event = { type: 'bounce', email: email(body.data?.to) };\n  else if (body.type === 'email.complained') event = { type: 'spam', email: email(body.data?.to) };\n  // Respuesta de un lead: { from, text } (Gmail/IMAP en n8n, Postmark/Mailgun inbound, etc.)\n  else if (body.from && (body.text || body.subject)) {\n    const t = `${body.subject || ''} ${body.text || ''}`.toLowerCase();\n    const optOut = CONFIG.OPT_OUT.some((w) => t.includes(w));\n    event = optOut ? { type: 'unsubscribe', email: email(body.from) } : { type: 'reply', email: email(body.from), positive: true };\n  }\n  if (!event || !event.email) return reply(200, { ignored: true });\n  await send(event);\n  return reply(200, { forwarded: event });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "ed6ec48c-181a-5eb7-8d47-85543930bbc2",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "e0f786ac-e742-55f5-a8ba-6eb73239ec40",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## Atlas · Rebotes, quejas y respuestas → plataforma\nReenvía a la plataforma los rebotes y quejas de Resend (webhooks de Resend) y las respuestas de los leads (desde cualquier buzón/parser que haga POST {from, text}).\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "7c680e7b2e635e70",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

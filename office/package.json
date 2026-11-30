@@ -14,7 +14,8 @@
     "test:integration": "next build && vitest run -c vitest.integration.config.ts",
     "test:all": "vitest run && npm run test:integration",
     "soak": "tsx --tsconfig tsconfig.json scripts/soak.ts",
-    "test:postgres": "vitest run tests/postgres.test.ts"
+    "test:postgres": "vitest run tests/postgres.test.ts",
+    "test:n8n": "vitest run -c vitest.n8n.config.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

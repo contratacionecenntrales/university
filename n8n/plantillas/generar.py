@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Genera las plantillas de n8n de la plataforma (una por canal) a partir de este fichero.
+
+Cada flujo: Webhook → Código (validar token, responder pruebas de conexión, llamar al proveedor y adaptar la
+respuesta al contrato de la plataforma) → Responder al webhook. La configuración (claves, URLs) va en el bloque
+CONFIG al principio del nodo de código: edítalo tras importar.
+
+Uso: python3 n8n/plantillas/generar.py   (reescribe los .json de esta carpeta)
+"""
+import json
+import uuid
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent
+
+COMMON_HEAD = r"""
+// ───────────────────────────── comunes ─────────────────────────────
+const req = $input.first().json;
+const h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+const body = req.body || {};
+const reply = (status, data) => [{ json: { status, body: data } }];
+// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.
+if (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });
+// Prueba de conexión desde la plataforma: responder sin hacer nada
+if (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });
+const http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });
+try {
+""".strip("\n")
+
+COMMON_TAIL = r"""
+} catch (e) {
+  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);
+  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });
+}
+""".strip("\n")
+
+FLOWS = {
+    # ------------------------------------------------------------------ EMAIL
+    "email-resend": {
+        "name": "Atlas · Email (Resend)",
+        "path": "atlas-email",
+        "doc": "Canal Email. La plataforma envía {to, subject, body, leadId}. Resend entrega el email.",
+        "config": """const CONFIG = {
+  TOKEN: '',                                   // token de salida de la plataforma
+  RESEND_API_KEY: 're_xxxxxxxx',               // https://resend.com/api-keys
+  FROM: 'Laura de Tu Empresa <laura@envios.tu-dominio.com>', // dominio verificado en Resend (usa uno secundario)
+  REPLY_TO: 'laura@tu-dominio.com',
+  BASE_URL: 'https://api.resend.com',
+};""",
+        "code": r"""
+  if (!body.to || !body.body) return reply(400, { error: 'Faltan to o body' });
+  const html = String(body.body).split('\n').map((l) => l.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])).join('<br>');
+  const r = await http({
+    method: 'POST', url: `${CONFIG.BASE_URL}/emails`,
+    headers: { Authorization: `Bearer ${CONFIG.RESEND_API_KEY}` },
+    body: { from: CONFIG.FROM, to: [body.to], reply_to: CONFIG.REPLY_TO, subject: body.subject || '(sin asunto)',
+      text: String(body.body), html, tags: [{ name: 'lead', value: String(body.leadId || 'na').replace(/[^a-zA-Z0-9_-]/g, '_') }] },
+  });
+  return reply(200, { status: 'queued', providerId: r.id || null, costUsd: 0 });""",
+    },
+    # ------------------------------------------------------------------ LEADS
+    "leads-google-places": {
+        "name": "Atlas · Fuente de leads (Google Places)",
+        "path": "atlas-leads",
+        "doc": "Fuente de leads. La plataforma pide {source, max}; se buscan negocios en Google Maps (Places API New).",
+        "config": """const CONFIG = {
+  TOKEN: '',
+  GOOGLE_API_KEY: 'AIza...',                    // Google Cloud → Places API (New)
+  // Qué buscar por cada fuente declarada en la plataforma (Ajustes → Empresa → Fuentes de leads)
+  QUERIES: {
+    principal: 'clínica dental en Madrid',
+    'google-places': 'clínica dental en Madrid',
+  },
+  SECTOR: 'clínica dental',
+  BASE_URL: 'https://places.googleapis.com',
+};""",
+        "code": r"""
+  const query = CONFIG.QUERIES[body.source] || CONFIG.QUERIES.principal || String(body.source || '');
+  const max = Math.min(20, Math.max(1, Number(body.max) || 10));
+  const r = await http({
+    method: 'POST', url: `${CONFIG.BASE_URL}/v1/places:searchText`,
+    headers: { 'X-Goog-Api-Key': CONFIG.GOOGLE_API_KEY,
+      'X-Goog-FieldMask': 'places.displayName,places.formattedAddress,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri,places.addressComponents' },
+    body: { textQuery: query, languageCode: 'es', regionCode: 'ES', pageSize: max },
+  });
+  const city = (p) => (p.addressComponents || []).find((c) => (c.types || []).includes('locality'))?.longText || '';
+  const leads = (r.places || []).slice(0, max).map((p) => ({
+    company: p.displayName?.text || 'Sin nombre', sector: CONFIG.SECTOR, city: city(p),
+    phone: p.internationalPhoneNumber || p.nationalPhoneNumber || null, website: p.websiteUri || undefined, email: null,
+  })).filter((l) => l.company);
+  return reply(200, { leads });""",
+    },
+    "leads-apify": {
+        "name": "Atlas · Fuente de leads (Apify)",
+        "path": "atlas-leads-apify",
+        "doc": "Fuente de leads con cualquier actor de Apify (p. ej. Google Maps Scraper) en modo síncrono.",
+        "config": """const CONFIG = {
+  TOKEN: '',
+  APIFY_TOKEN: 'apify_api_xxx',
+  ACTOR: 'compass~crawler-google-places',       // actor de Apify (usuario~nombre)
+  // Entrada del actor por fuente; {max} se sustituye por el máximo pedido
+  INPUTS: {
+    principal: { searchStringsArray: ['clínica dental'], locationQuery: 'Madrid, España', maxCrawledPlacesPerSearch: '{max}', language: 'es' },
+  },
+  SECTOR: 'clínica dental',
+  BASE_URL: 'https://api.apify.com',
+};""",
+        "code": r"""
+  const max = Math.min(50, Math.max(1, Number(body.max) || 10));
+  const input = JSON.parse(JSON.stringify(CONFIG.INPUTS[body.source] || CONFIG.INPUTS.principal).replace(/"\{max\}"/g, String(max)));
+  const items = await http({
+    method: 'POST', url: `${CONFIG.BASE_URL}/v2/acts/${CONFIG.ACTOR}/run-sync-get-dataset-items`,
+    qs: { token: CONFIG.APIFY_TOKEN, limit: max }, body: input, timeout: 120000,
+  });
+  const leads = (Array.isArray(items) ? items : []).slice(0, max).map((x) => ({
+    company: x.title || x.name || x.companyName, sector: CONFIG.SECTOR, city: x.city || '',
+    phone: x.phone || x.phoneUnformatted || null, website: x.website || x.url || undefined,
+    email: (Array.isArray(x.emails) ? x.emails[0] : x.email) || null,
+  })).filter((l) => l.company);
+  return reply(200, { leads });""",
+    },
+    # ------------------------------------------------------------------ ENRIQUECIMIENTO
+    "enrich-hunter": {
+        "name": "Atlas · Enriquecimiento (Hunter)",
+        "path": "atlas-enrich",
+        "doc": "Enriquecimiento. La plataforma envía {company, website, city}; Hunter busca el email de contacto del dominio.",
+        "config": """const CONFIG = {
+  TOKEN: '',
+  HUNTER_API_KEY: 'xxxxxxxx',                   // https://hunter.io/api-keys
+  BASE_URL: 'https://api.hunter.io',
+};""",
+        "code": r"""
+  const site = String(body.website || '');
+  const domain = site.replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
+  if (!domain) return reply(200, { found: false, costUsd: 0 });
+  const r = await http({ method: 'GET', url: `${CONFIG.BASE_URL}/v2/domain-search`, qs: { domain, limit: 5, api_key: CONFIG.HUNTER_API_KEY } });
+  const emails = (r.data && r.data.emails) || [];
+  // Preferencia: dirección/gerencia, luego la de mayor confianza
+  const pick = emails.find((e) => /director|gerente|ceo|owner|propietari|fundador/i.test(e.position || '')) || emails.sort((a, b) => (b.confidence || 0) - (a.confidence || 0))[0];
+  if (!pick) return reply(200, { found: false, costUsd: 0 });
+  const contact = [pick.first_name, pick.last_name].filter(Boolean).join(' ') || undefined;
+  return reply(200, { found: true, email: pick.value, contact, phone: pick.phone_number || null, costUsd: 0 });""",
+    },
+    # ------------------------------------------------------------------ CALENDARIO
+    "calendar-calcom": {
+        "name": "Atlas · Calendario (Cal.com)",
+        "path": "atlas-calendar",
+        "doc": "Agenda. La plataforma envía {leadId, email, contact, company}; se reserva el primer hueco libre del tipo de evento.",
+        "config": """const CONFIG = {
+  TOKEN: '',
+  CALCOM_API_KEY: 'cal_live_xxx',               // Cal.com → Settings → Developer → API keys
+  EVENT_TYPE_ID: 123456,                        // id del tipo de evento (p. ej. «Auditoría de 15 min»)
+  TIME_ZONE: 'Europe/Madrid',
+  DAYS_AHEAD: 7,                                // buscar huecos en los próximos N días
+  MIN_HOURS_AHEAD: 20,                          // no reservar con menos de N horas de margen
+  BASE_URL: 'https://api.cal.com',
+};""",
+        "code": r"""
+  if (!body.email) return reply(200, { booked: false, slot: null, reason: 'sin email' });
+  const now = Date.now();
+  const start = new Date(now + CONFIG.MIN_HOURS_AHEAD * 3600e3);
+  const end = new Date(now + CONFIG.DAYS_AHEAD * 86400e3);
+  const slots = await http({
+    method: 'GET', url: `${CONFIG.BASE_URL}/v2/slots`,
+    headers: { Authorization: `Bearer ${CONFIG.CALCOM_API_KEY}`, 'cal-api-version': '2024-09-04' },
+    qs: { eventTypeId: CONFIG.EVENT_TYPE_ID, start: start.toISOString(), end: end.toISOString(), timeZone: CONFIG.TIME_ZONE },
+  });
+  const first = Object.values(slots.data || {}).flat().map((s) => s.start).filter(Boolean).sort()[0];
+  if (!first) return reply(200, { booked: false, slot: null, reason: 'sin huecos' });
+  const b = await http({
+    method: 'POST', url: `${CONFIG.BASE_URL}/v2/bookings`,
+    headers: { Authorization: `Bearer ${CONFIG.CALCOM_API_KEY}`, 'cal-api-version': '2024-08-13' },
+    body: { start: first, eventTypeId: CONFIG.EVENT_TYPE_ID,
+      attendee: { name: body.contact || body.company || 'Contacto', email: body.email, timeZone: CONFIG.TIME_ZONE, language: 'es' },
+      metadata: { leadId: String(body.leadId || '') } },
+  });
+  const ok = b.status === 'success' || !!(b.data && (b.data.uid || b.data.id));
+  return reply(200, { booked: ok, slot: ok ? (b.data?.start || first) : null });""",
+    },
+    # ------------------------------------------------------------------ VOZ
+    "voice-vapi": {
+        "name": "Atlas · Agente de voz (Vapi)",
+        "path": "atlas-voice",
+        "doc": "Voz. La plataforma envía {leadId, phone, contact, company, script}; Vapi hace la llamada. El resultado vuelve con el flujo «Resultado de llamada (Vapi)».",
+        "config": """const CONFIG = {
+  TOKEN: '',
+  VAPI_API_KEY: 'xxxxxxxx',
+  ASSISTANT_ID: 'asst_xxx',                     // asistente de Vapi (debe presentarse como IA al empezar)
+  PHONE_NUMBER_ID: 'pn_xxx',                    // número de salida en Vapi
+  BASE_URL: 'https://api.vapi.ai',
+};""",
+        "code": r"""
+  if (!body.phone) return reply(400, { error: 'Falta el teléfono' });
+  const r = await http({
+    method: 'POST', url: `${CONFIG.BASE_URL}/call`,
+    headers: { Authorization: `Bearer ${CONFIG.VAPI_API_KEY}` },
+    body: { assistantId: CONFIG.ASSISTANT_ID, phoneNumberId: CONFIG.PHONE_NUMBER_ID,
+      customer: { number: String(body.phone).replace(/[^+0-9]/g, ''), name: body.contact || body.company || undefined },
+      assistantOverrides: { variableValues: { company: body.company || '', contact: body.contact || '', script: body.script || '' } },
+      metadata: { leadId: String(body.leadId || '') } },
+  });
+  return reply(200, { ok: true, callId: r.id || null });""",
+    },
+    "voice-vapi-result": {
+        "name": "Atlas · Resultado de llamada (Vapi → plataforma)",
+        "path": "atlas-voice-result",
+        "doc": "Recibe el informe de fin de llamada de Vapi (Server URL) y lo envía a la plataforma como evento «call».",
+        "config": """const CONFIG = {
+  TOKEN: '',                                    // vacío: Vapi no envía Bearer; usa VAPI_SECRET si lo configuras en Vapi
+  VAPI_SECRET: '',                              // «Server URL secret» de Vapi (cabecera x-vapi-secret)
+  PLATFORM_EVENTS_URL: 'https://app.tu-dominio.com/api/webhooks/wXXXX/events', // Ajustes → Conexiones → Webhooks entrantes
+  PLATFORM_SECRET: 'xxxxxxxx',                  // secreto de los webhooks entrantes del espacio
+};""",
+        "code": r"""
+  if (CONFIG.VAPI_SECRET && h['x-vapi-secret'] !== CONFIG.VAPI_SECRET) return reply(401, { error: 'No autorizado' });
+  const msg = body.message || body;
+  if (msg.type !== 'end-of-call-report') return reply(200, { ignored: msg.type || 'desconocido' });
+  const leadId = msg.call?.metadata?.leadId || msg.metadata?.leadId;
+  if (!leadId) return reply(200, { ignored: 'sin leadId' });
+  const s = msg.analysis?.structuredData || {};
+  const ended = String(msg.endedReason || '');
+  // El asistente de Vapi debe rellenar structuredData.outcome: interested | not_interested | objection | do_not_call
+  let outcome = ['interested', 'not_interested', 'objection', 'do_not_call'].includes(s.outcome) ? s.outcome : null;
+  if (!outcome) outcome = /no-answer|did-not-answer|voicemail|busy|failed/i.test(ended) ? 'no_answer' : 'not_interested';
+  const event = { type: 'call', leadId, outcome, ...(outcome === 'objection' && s.objection ? { objection: String(s.objection).slice(0, 300) } : {}) };
+  await http({ method: 'POST', url: CONFIG.PLATFORM_EVENTS_URL, headers: { 'x-webhook-secret': CONFIG.PLATFORM_SECRET }, body: event });
+  return reply(200, { forwarded: event });""",
+    },
+    # ------------------------------------------------------------------ EVENTOS ENTRANTES
+    "events-resend": {
+        "name": "Atlas · Rebotes, quejas y respuestas → plataforma",
+        "path": "atlas-events",
+        "doc": "Reenvía a la plataforma los rebotes y quejas de Resend (webhooks de Resend) y las respuestas de los leads (desde cualquier buzón/parser que haga POST {from, text}).",
+        "config": """const CONFIG = {
+  TOKEN: '',
+  PLATFORM_EVENTS_URL: 'https://app.tu-dominio.com/api/webhooks/wXXXX/events',
+  PLATFORM_SECRET: 'xxxxxxxx',
+  // Palabras que indican baja o rechazo en una respuesta
+  OPT_OUT: ['baja', 'no me escrib', 'no estoy interesad', 'eliminad', 'unsubscribe', 'stop'],
+};""",
+        "code": r"""
+  const send = (event) => http({ method: 'POST', url: CONFIG.PLATFORM_EVENTS_URL, headers: { 'x-webhook-secret': CONFIG.PLATFORM_SECRET }, body: event });
+  const email = (v) => String(Array.isArray(v) ? v[0] : v || '').replace(/^.*<([^>]+)>.*$/, '$1').trim().toLowerCase();
+  let event = null;
+  // Webhooks de Resend: { type: 'email.bounced' | 'email.complained', data: { to: [...] } }
+  if (body.type === 'email.bounced') event = { type: 'bounce', email: email(body.data?.to) };
+  else if (body.type === 'email.complained') event = { type: 'spam', email: email(body.data?.to) };
+  // Respuesta de un lead: { from, text } (Gmail/IMAP en n8n, Postmark/Mailgun inbound, etc.)
+  else if (body.from && (body.text || body.subject)) {
+    const t = `${body.subject || ''} ${body.text || ''}`.toLowerCase();
+    const optOut = CONFIG.OPT_OUT.some((w) => t.includes(w));
+    event = optOut ? { type: 'unsubscribe', email: email(body.from) } : { type: 'reply', email: email(body.from), positive: true };
+  }
+  if (!event || !event.email) return reply(200, { ignored: true });
+  await send(event);
+  return reply(200, { forwarded: event });""",
+    },
+}
+
+
+def code_node(flow: dict) -> str:
+    return "\n".join([
+        "// ═════════ CONFIGURA AQUÍ ═════════",
+        flow["config"],
+        "// ══════════════════════════════════",
+        "",
+        COMMON_HEAD,
+        flow["code"].strip("\n"),
+        COMMON_TAIL,
+    ])
+
+
+def workflow(key: str, flow: dict) -> dict:
+    ids = {k: str(uuid.uuid5(uuid.NAMESPACE_URL, f"atlas/{key}/{k}")) for k in ("wh", "code", "resp", "whid", "wf")}
+    return {
+        "name": flow["name"],
+        "nodes": [
+            {"id": ids["wh"], "name": "Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [0, 0],
+             "webhookId": ids["whid"],
+             "parameters": {"httpMethod": "POST", "path": flow["path"], "responseMode": "responseNode", "options": {}}},
+            {"id": ids["code"], "name": "Procesar", "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [260, 0],
+             "parameters": {"mode": "runOnceForAllItems", "language": "javaScript", "jsCode": code_node(flow)}},
+            {"id": ids["resp"], "name": "Responder", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [520, 0],
+             "parameters": {"respondWith": "json", "responseBody": "={{ JSON.stringify($json.body) }}",
+                            "options": {"responseCode": "={{ $json.status }}"}}},
+            {"id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"atlas/{key}/note")), "name": "Instrucciones", "type": "n8n-nodes-base.stickyNote",
+             "typeVersion": 1, "position": [0, -240],
+             "parameters": {"width": 680, "height": 200, "content": f"## {flow['name']}\n{flow['doc']}\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."}},
+        ],
+        "connections": {
+            "Webhook": {"main": [[{"node": "Procesar", "type": "main", "index": 0}]]},
+            "Procesar": {"main": [[{"node": "Responder", "type": "main", "index": 0}]]},
+        },
+        "settings": {"executionOrder": "v1", "timezone": "Europe/Madrid", "saveDataSuccessExecution": "none"},
+        "pinData": {},
+        "id": ids["wf"].replace("-", "")[:16],
+        "active": False,
+        "meta": {"templateCredsSetupCompleted": True},
+    }
+
+
+if __name__ == "__main__":
+    for key, flow in FLOWS.items():
+        (OUT / f"{key}.json").write_text(json.dumps(workflow(key, flow), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"✓ {key}.json → POST /webhook/{flow['path']}")

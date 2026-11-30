@@ -1,0 +1,104 @@
+{
+  "name": "Atlas · Calendario (Cal.com)",
+  "nodes": [
+    {
+      "id": "e80eff76-304a-5620-86a2-1d4e348db6c4",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "c444d555-ca24-5605-ba03-ca19f0fab7a6",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "atlas-calendar",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "9078be12-71e3-5994-a045-e5be388fdefa",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',\n  CALCOM_API_KEY: 'cal_live_xxx',               // Cal.com → Settings → Developer → API keys\n  EVENT_TYPE_ID: 123456,                        // id del tipo de evento (p. ej. «Auditoría de 15 min»)\n  TIME_ZONE: 'Europe/Madrid',\n  DAYS_AHEAD: 7,                                // buscar huecos en los próximos N días\n  MIN_HOURS_AHEAD: 20,                          // no reservar con menos de N horas de margen\n  BASE_URL: 'https://api.cal.com',\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  if (!body.email) return reply(200, { booked: false, slot: null, reason: 'sin email' });\n  const now = Date.now();\n  const start = new Date(now + CONFIG.MIN_HOURS_AHEAD * 3600e3);\n  const end = new Date(now + CONFIG.DAYS_AHEAD * 86400e3);\n  const slots = await http({\n    method: 'GET', url: `${CONFIG.BASE_URL}/v2/slots`,\n    headers: { Authorization: `Bearer ${CONFIG.CALCOM_API_KEY}`, 'cal-api-version': '2024-09-04' },\n    qs: { eventTypeId: CONFIG.EVENT_TYPE_ID, start: start.toISOString(), end: end.toISOString(), timeZone: CONFIG.TIME_ZONE },\n  });\n  const first = Object.values(slots.data || {}).flat().map((s) => s.start).filter(Boolean).sort()[0];\n  if (!first) return reply(200, { booked: false, slot: null, reason: 'sin huecos' });\n  const b = await http({\n    method: 'POST', url: `${CONFIG.BASE_URL}/v2/bookings`,\n    headers: { Authorization: `Bearer ${CONFIG.CALCOM_API_KEY}`, 'cal-api-version': '2024-08-13' },\n    body: { start: first, eventTypeId: CONFIG.EVENT_TYPE_ID,\n      attendee: { name: body.contact || body.company || 'Contacto', email: body.email, timeZone: CONFIG.TIME_ZONE, language: 'es' },\n      metadata: { leadId: String(body.leadId || '') } },\n  });\n  const ok = b.status === 'success' || !!(b.data && (b.data.uid || b.data.id));\n  return reply(200, { booked: ok, slot: ok ? (b.data?.start || first) : null });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "4bfebe85-bc21-5882-bd92-620f9231db17",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "e1fb675a-c737-5d72-b3ee-114123717f18",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## Atlas · Calendario (Cal.com)\nAgenda. La plataforma envía {leadId, email, contact, company}; se reserva el primer hueco libre del tipo de evento.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "88e14d97492057c6",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "name": "Atlas · Email (Resend)",
+  "nodes": [
+    {
+      "id": "48d071ef-2e15-5ec9-a6b5-d06d5862e82e",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "e4560872-3ec9-5221-bd73-c7a327f1dfc7",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "atlas-email",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "5b123d8c-f991-5d10-9fd7-0659d94b5142",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',                                   // token de salida de la plataforma\n  RESEND_API_KEY: 're_xxxxxxxx',               // https://resend.com/api-keys\n  FROM: 'Laura de Tu Empresa <laura@envios.tu-dominio.com>', // dominio verificado en Resend (usa uno secundario)\n  REPLY_TO: 'laura@tu-dominio.com',\n  BASE_URL: 'https://api.resend.com',\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  if (!body.to || !body.body) return reply(400, { error: 'Faltan to o body' });\n  const html = String(body.body).split('\\n').map((l) => l.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])).join('<br>');\n  const r = await http({\n    method: 'POST', url: `${CONFIG.BASE_URL}/emails`,\n    headers: { Authorization: `Bearer ${CONFIG.RESEND_API_KEY}` },\n    body: { from: CONFIG.FROM, to: [body.to], reply_to: CONFIG.REPLY_TO, subject: body.subject || '(sin asunto)',\n      text: String(body.body), html, tags: [{ name: 'lead', value: String(body.leadId || 'na').replace(/[^a-zA-Z0-9_-]/g, '_') }] },\n  });\n  return reply(200, { status: 'queued', providerId: r.id || null, costUsd: 0 });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "1ea77fde-7fcc-5920-9b82-da03791bd896",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "14f9685b-ac69-53b1-a3b9-46d12b4813c2",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## Atlas · Email (Resend)\nCanal Email. La plataforma envía {to, subject, body, leadId}. Resend entrega el email.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "6b4036847e1c591d",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "name": "Atlas · Enriquecimiento (Hunter)",
+  "nodes": [
+    {
+      "id": "6184959f-22c1-562c-b326-03abfa5ea045",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "dbfc575c-585f-569f-98a0-d3a585b60d98",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "atlas-enrich",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "be199916-46c7-5970-9202-18b9ff6ce2da",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',\n  HUNTER_API_KEY: 'xxxxxxxx',                   // https://hunter.io/api-keys\n  BASE_URL: 'https://api.hunter.io',\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  const site = String(body.website || '');\n  const domain = site.replace(/^https?:\\/\\//, '').replace(/^www\\./, '').split('/')[0];\n  if (!domain) return reply(200, { found: false, costUsd: 0 });\n  const r = await http({ method: 'GET', url: `${CONFIG.BASE_URL}/v2/domain-search`, qs: { domain, limit: 5, api_key: CONFIG.HUNTER_API_KEY } });\n  const emails = (r.data && r.data.emails) || [];\n  // Preferencia: dirección/gerencia, luego la de mayor confianza\n  const pick = emails.find((e) => /director|gerente|ceo|owner|propietari|fundador/i.test(e.position || '')) || emails.sort((a, b) => (b.confidence || 0) - (a.confidence || 0))[0];\n  if (!pick) return reply(200, { found: false, costUsd: 0 });\n  const contact = [pick.first_name, pick.last_name].filter(Boolean).join(' ') || undefined;\n  return reply(200, { found: true, email: pick.value, contact, phone: pick.phone_number || null, costUsd: 0 });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "626efd89-1828-59bb-b9f9-559063aff3e6",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "b857a210-5502-50e1-b20d-335d4982f4a4",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## Atlas · Enriquecimiento (Hunter)\nEnriquecimiento. La plataforma envía {company, website, city}; Hunter busca el email de contacto del dominio.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "b16026ee9e395404",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

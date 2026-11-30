@@ -1,0 +1,104 @@
+{
+  "name": "Atlas · Fuente de leads (Google Places)",
+  "nodes": [
+    {
+      "id": "3b9b07e9-5eee-5aa4-a4ca-fac603c5c0e3",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "8b64fca2-195f-5316-8a9c-394ea1f77c96",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "atlas-leads",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "78143e42-829c-5f6b-963f-1fdd72f7f7aa",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',\n  GOOGLE_API_KEY: 'AIza...',                    // Google Cloud → Places API (New)\n  // Qué buscar por cada fuente declarada en la plataforma (Ajustes → Empresa → Fuentes de leads)\n  QUERIES: {\n    principal: 'clínica dental en Madrid',\n    'google-places': 'clínica dental en Madrid',\n  },\n  SECTOR: 'clínica dental',\n  BASE_URL: 'https://places.googleapis.com',\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  const query = CONFIG.QUERIES[body.source] || CONFIG.QUERIES.principal || String(body.source || '');\n  const max = Math.min(20, Math.max(1, Number(body.max) || 10));\n  const r = await http({\n    method: 'POST', url: `${CONFIG.BASE_URL}/v1/places:searchText`,\n    headers: { 'X-Goog-Api-Key': CONFIG.GOOGLE_API_KEY,\n      'X-Goog-FieldMask': 'places.displayName,places.formattedAddress,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri,places.addressComponents' },\n    body: { textQuery: query, languageCode: 'es', regionCode: 'ES', pageSize: max },\n  });\n  const city = (p) => (p.addressComponents || []).find((c) => (c.types || []).includes('locality'))?.longText || '';\n  const leads = (r.places || []).slice(0, max).map((p) => ({\n    company: p.displayName?.text || 'Sin nombre', sector: CONFIG.SECTOR, city: city(p),\n    phone: p.internationalPhoneNumber || p.nationalPhoneNumber || null, website: p.websiteUri || undefined, email: null,\n  })).filter((l) => l.company);\n  return reply(200, { leads });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "c83e222d-d2b6-55bd-9e9a-e3b40b8aa718",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "405bde69-dcd7-57b1-a7a6-af27608f0a9d",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## Atlas · Fuente de leads (Google Places)\nFuente de leads. La plataforma pide {source, max}; se buscan negocios en Google Maps (Places API New).\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "ccb360524780503a",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
