@@ -5,7 +5,7 @@ import { contextFor, findScript, upsertByTitle } from "@/brain/shared-brain";
 import type { AgentKind, Experiment, Lead, Variant } from "@/domain/types";
 import { OFFERS } from "@/domain/offers";
 import { fakeCompany, fakeContact, SECTOR_AFFINITY, uid } from "@/lib/sim";
-import { addUpsell, closeDeal } from "@/orchestrator/money";
+import { addUpsell, closeDeal, pickOfferVariant, revenuePerOffer } from "@/orchestrator/money";
 import {
   agent, charge, claim, countFunnel, createDecision, did, emit, fail, isSuppressed, moveLead, queue, release, suppress, waited, type TickCtx,
 } from "@/orchestrator/context";
@@ -53,6 +53,42 @@ function markSpeed(ctx: TickCtx, lead: Lead): void {
   ctx.d.counters.money.speedSum += elapsed;
   ctx.d.counters.money.speedCount += 1;
 }
+
+/** Prueba social: testimonios de clientes del mismo sector (y totales). */
+function socialProof(ctx: TickCtx, sector: string): { sector: number; total: number } {
+  let s = 0, t = 0;
+  for (const c of ctx.d.clients) if (c.testimonial) { t++; if (c.sector === sector) s++; }
+  return { sector: s, total: t };
+}
+
+/** Lead magnet: la auditoría gratuita atrae leads que YA piden reunión (inbound). Solo en simulación: en real llegan por webhook. */
+function inboundLeads(ctx: TickCtx, id: string): void {
+  const g = ctx.d.policy.growth;
+  if (ctx.mode !== "simulation" || !g.leadMagnet || g.inboundPerDay <= 0) return;
+  const perTick = g.inboundPerDay / Math.max(1, ctx.d.policy.simTicksPerDay);
+  if (!ctx.rng.chance(Math.min(1, perTick))) return;
+  let src = ctx.d.sources.find((s) => s.id === "lead-magnet");
+  if (!src) {
+    src = { id: "lead-magnet", name: `Lead magnet: ${OFFERS.attraction.name}`, active: true, quality: 1, leads: 0, sent: 0, bounces: 0, openedTick: ctx.tick };
+    ctx.d.sources.push(src);
+  }
+  if (!src.active) return;
+  const c = fakeCompany(ctx.rng);
+  if (ctx.d.leads.some((l) => l.metadata.website === `https://${c.domain}`)) return;
+  ctx.d.leads.push({
+    id: uid("lead"), company: c.company, contact: fakeContact(ctx.rng), email: `${ctx.rng.pick(["info", "hola", "direccion"])}@${c.domain}`,
+    phone: ctx.rng.chance(0.7) ? `+34 6${ctx.rng.int(10, 99)} ${ctx.rng.int(100, 999)} ${ctx.rng.int(100, 999)}` : null,
+    sector: c.sector, city: c.city, employees: c.employees, channel: "email", stage: "sourced", score: 0, source: "lead-magnet",
+    variantId: null, touches: 0, lastTouchTick: null, lastTouchAt: null, lockedBy: null, lockUntilTick: null,
+    history: [{ at: ctx.now, agentId: id, action: "inbound", detail: `pidió: ${OFFERS.attraction.name}` }],
+    metadata: { website: `https://${c.domain}`, inbound: true }, createdAt: ctx.now, updatedAt: ctx.now,
+  });
+  src.leads += 1;
+  ctx.d.counters.money.inbound += 1;
+  emit(ctx, { agentId: id, type: "task", message: `Inbound: ${c.company} pide la auditoría gratuita` });
+}
+
+const NON_PROSPECTABLE = new Set(["referidos", "lead-magnet"]);
 
 const KEEP_ON_REACTIVATION = new Set(["website", "softLost", "lostTick", "lostAt", "reactivated", "referredBy"]);
 
@@ -108,7 +144,9 @@ const analyst: Behavior = async (ctx, id) => {
 // =============================================================== LEAD GENERATION
 
 const prospector: Behavior = async (ctx, id) => {
-  const sources = ctx.d.sources.filter((s) => s.active);
+  inboundLeads(ctx, id);
+  // Referidos y lead magnet no se "prospectan": sus leads llegan solos (clientes y formulario)
+  const sources = ctx.d.sources.filter((s) => s.active && !NON_PROSPECTABLE.has(s.id));
   if (!sources.length) return;
   if (ctx.d.leads.filter((l) => ["sourced", "enriched", "verified", "qualified"].includes(l.stage)).length > 250) {
     agent(ctx, id).currentTask = "Vault lleno: esperando a outreach";
@@ -190,6 +228,22 @@ const archivist: Behavior = async (ctx, id) => {
     if (lead.source === "referidos") score += 15; // un referido llega con confianza prestada
     score += ctx.rng.int(-8, 8);
     lead.score = Math.max(0, Math.min(100, score));
+    if (lead.metadata.inbound) {
+      // Ya pidió la auditoría: no se le hace outreach en frío, pasa directo a agendar
+      lead.score = Math.max(lead.score, 60);
+      moveLead(ctx, lead, "qualified", id, `score ${lead.score} · inbound`);
+      countFunnel(ctx.d, lead, "contacted");
+      lead.metadata.positive = true;
+      lead.metadata.replied = true;
+      lead.metadata.readyToBook = true;
+      lead.metadata.repliedTick = ctx.tick;
+      lead.metadata.repliedAt = ctx.now;
+      moveLead(ctx, lead, "replied", id, "solicitó la auditoría gratuita");
+      agent(ctx, id).metrics.kpiValue++;
+      did(ctx, id, `Inbound listo para agendar: ${lead.company}`);
+      release(lead);
+      continue;
+    }
     moveLead(ctx, lead, lead.score >= 50 ? "qualified" : "disqualified", id, `score ${lead.score}`);
     if (lead.score >= 50) agent(ctx, id).metrics.kpiValue++;
     did(ctx, id, `Archivando ${lead.company} (score ${lead.score})`);
@@ -290,7 +344,8 @@ const sequencer: Behavior = async (ctx, id) => {
       const r = await ctx.connectors.email.send({
         leadId: lead.id, to: lead.email!, variantId: variant.id,
         subject: isFollow ? `Re: ${variant.subject}` : variant.subject, body: render(BODY, lead),
-      }, { rng: ctx.rng, variantReplyRate: variant.simTrueReplyRate * (isFollow ? 0.5 : 1) * (lead.source === "referidos" ? 3 : 1), sourceQuality: source?.quality ?? 0.9,
+      }, { rng: ctx.rng, variantReplyRate: variant.simTrueReplyRate * (isFollow ? 0.5 : 1) * (lead.source === "referidos" ? 3 : 1)
+          * (1 + Math.min(0.3, socialProof(ctx, lead.sector).sector * 0.05)), sourceQuality: source?.quality ?? 0.9,
         sectorAffinity: affinity(lead.sector) });
       charge(ctx, id, r);
       ctx.d.counters.sentToday++;
@@ -552,6 +607,8 @@ const caller: Behavior = async (ctx, id) => {
 };
 
 export function applyCallOutcome(ctx: TickCtx, lead: Lead, outcome: string, objection?: string): void {
+  // Una llamada es un contacto (aunque no pase por la etapa "contacted" del email)
+  countFunnel(ctx.d, lead, "contacted");
   if (outcome === "queued") { lead.metadata.callQueued = true; return; }
   delete lead.metadata.callQueued;
   if (outcome === "interested") lead.metadata.readyToBook = true;
@@ -621,6 +678,12 @@ const scheduler: Behavior = async (ctx, id) => {
         lead.metadata.readyToBook = true; // aceptó reunión: si no hay hueco, los reintentos siguen por esta vía
       }
       markSpeed(ctx, lead);
+      // Depósito al agendar: filtra a los curiosos (algo menos de reservas) y casi elimina las ausencias
+      const deposit = ctx.d.policy.growth.depositEur;
+      if (deposit > 0 && !lead.metadata.depositPaid && !lead.metadata.depositAsked) {
+        lead.metadata.depositAsked = true;
+        if (ctx.mode === "simulation" && !ctx.rng.chance(0.85)) { softLose(ctx, lead, id, `no quiso dejar el depósito de ${deposit} €`); continue; }
+      }
       const r = await ctx.connectors.calendar.book(lead);
       charge(ctx, id, r);
       if (!r.booked) {
@@ -632,6 +695,11 @@ const scheduler: Behavior = async (ctx, id) => {
       }
       lead.metadata.meetingAt = r.slot;
       lead.metadata.meetingTick = ctx.tick;
+      if (deposit > 0 && !lead.metadata.depositPaid) {
+        lead.metadata.depositPaid = deposit; // se descuenta del alta si compra
+        ctx.d.counters.money.deposits += deposit;
+        ctx.d.counters.money.cash += deposit;
+      }
       moveLead(ctx, lead, "meeting", id, r.slot ? new Date(r.slot).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" }) : undefined);
       emit(ctx, { agentId: id, type: "meeting_booked", message: `Reunión agendada con ${lead.company}`, payload: { leadId: lead.id, slot: r.slot } });
       await ctx.connectors.crm.push("meeting_booked", lead).catch((e) => fail(ctx, id, e));
@@ -677,7 +745,8 @@ const closer: Behavior = async (ctx, id) => {
   for (const lead of due) {
     // ¿Se presentó? (en modo real lo informa el calendario por webhook; si no llega, se asume que sí)
     if (lead.metadata.showed === undefined) {
-      const showed = ctx.mode === "live" ? !lead.metadata.noShowReported : ctx.rng.chance(lead.metadata.reminded ? 0.82 : 0.6);
+      const showP = lead.metadata.depositPaid ? 0.93 : lead.metadata.reminded ? 0.82 : 0.6;
+      const showed = ctx.mode === "live" ? !lead.metadata.noShowReported : ctx.rng.chance(showP);
       lead.metadata.showed = showed;
       if (showed) countFunnel(ctx.d, lead, "showed");
       else {
@@ -711,11 +780,17 @@ const closer: Behavior = async (ctx, id) => {
       continue;
     }
     closed++;
-    // Garantía + downsell + referido: cierran más (riesgo invertido y confianza prestada)
-    const p = 0.25 * affinity(lead.sector) * (lead.metadata.downsell ? 1.35 : 1) * (lead.source === "referidos" ? 1.6 : 1);
+    // Test de oferta: precio/garantía (solo en la oferta principal)
+    const variant = lead.metadata.downsell ? null : pickOfferVariant(ctx.d);
+    if (variant) variant.offered += 1;
+    // Garantía, precio, downsell, referido y prueba social cambian la probabilidad de cierre
+    const proof = socialProof(ctx, lead.sector);
+    const p = 0.25 * affinity(lead.sector) * (lead.metadata.downsell ? 1.35 : 1) * (lead.source === "referidos" ? 1.6 : 1)
+      * (variant?.guarantee ? 1.25 : 1) * (variant && variant.setup < OFFERS.core.setup ? 1.12 : 1) * (1 + Math.min(0.2, proof.total * 0.03));
     const ok = ctx.rng.chance(Math.min(0.85, p));
     if (ok) {
-      closeDeal(ctx.d, lead, ctx.now);
+      const annual = ctx.d.policy.growth.annualOffer && !lead.metadata.downsell && ctx.rng.chance(0.25);
+      closeDeal(ctx.d, lead, ctx.now, { variant, annual });
       moveLead(ctx, lead, "won", id, `${lead.deal!.offerName}: ${lead.deal!.setup} € + ${lead.deal!.monthly} €/mes`);
       emit(ctx, { agentId: id, type: "task", message: `Cliente ganado: ${lead.company} (${lead.deal!.offerName})`, payload: { leadId: lead.id, setup: lead.deal!.setup, monthly: lead.deal!.monthly } });
       // Upsell: quien ya confió es quien más compra
@@ -729,12 +804,29 @@ const closer: Behavior = async (ctx, id) => {
     did(ctx, id, `Cerrando ${lead.company}`);
     release(lead);
   }
+  evaluateOfferTest(ctx, id);
   if (closed) {
     const all = ctx.d.leads.filter((l) => l.stage === "won" || (l.stage === "lost" && l.metadata.meetingTick !== undefined));
     agent(ctx, id).metrics.kpiValue = all.length ? Math.round((all.filter((l) => l.stage === "won").length / all.length) * 100) : 0;
   }
   void won;
 };
+
+/** Con muestra suficiente, propone la variante de oferta que más ingresa por oferta presentada. */
+function evaluateOfferTest(ctx: TickCtx, id: string): void {
+  const t = ctx.d.counters.offerTest;
+  if (!t || t.status !== "running" || t.variants.some((v) => v.offered < 40)) return;
+  const sorted = [...t.variants].sort((a, b) => revenuePerOffer(b) - revenuePerOffer(a));
+  const eur = (n: number) => `${Math.round(n)} €`;
+  createDecision(ctx, {
+    agentId: id, kind: "pick", risk: "low", dedupeKey: `offer-test-${t.id}`,
+    title: "Elegir oferta ganadora (precio / garantía)",
+    context: t.variants.map((v) => `${v.label}: ${v.won}/${v.offered} cierres, ${eur(revenuePerOffer(v))} por oferta presentada`).join(" · ") +
+      ". Se elige por ingreso por oferta, no por tasa de cierre.",
+    options: sorted.map((v, i) => ({ id: v.id, label: `${v.label} (${eur(revenuePerOffer(v))}/oferta)`, description: v.guarantee ? "con garantía" : "sin garantía",
+      recommended: i === 0, action: { type: "select_offer_variant" as const, variantId: v.id } })),
+  });
+}
 
 /** Referidos: cada cliente ganado puede presentar a otro negocio (el lead más barato y que mejor cierra). */
 function askReferral(ctx: TickCtx, id: string, client: Lead): void {

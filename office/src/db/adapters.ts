@@ -120,7 +120,7 @@ export class PostgresAdapter implements PersistenceAdapter {
       "SELECT collection, data FROM office_docs WHERE collection <> 'leads_archive'");
     if (!rows.length) return null;
     const by = (c: string) => rows.filter((r) => r.collection === c).map((r) => r.data);
-    const meta = (by("meta")[0] ?? {}) as Partial<Pick<OfficeData, "policy" | "counters" | "suppression" | "jarvis">>;
+    const meta = (by("meta")[0] ?? {}) as Partial<Pick<OfficeData, "policy" | "counters" | "suppression" | "jarvis" | "reports">>;
     const ev = await db.query("SELECT * FROM office_events ORDER BY ts DESC, tick DESC LIMIT $1", [EVENT_RETENTION]);
     const leads = (by("leads") as OfficeData["leads"]).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return {
@@ -130,7 +130,9 @@ export class PostgresAdapter implements PersistenceAdapter {
       decisions: (by("decisions") as OfficeData["decisions"]).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.createdTick - b.createdTick),
       experiments: (by("experiments") as OfficeData["experiments"]).sort((a, b) => a.startedTick - b.startedTick),
       sources: by("sources") as OfficeData["sources"],
-      policy: meta.policy, counters: meta.counters, suppression: meta.suppression ?? [], jarvis: meta.jarvis,
+      policy: meta.policy, counters: meta.counters, suppression: meta.suppression ?? [], jarvis: meta.jarvis, reports: meta.reports,
+      // Orden estable: tick de alta y luego el id (tiempo + contador; se ignora el sufijo aleatorio)
+      clients: (by("clients") as OfficeData["clients"]).sort((a, b) => a.wonTick - b.wonTick || a.id.slice(0, -4).localeCompare(b.id.slice(0, -4))),
       events: ev.rows.reverse().map((r) => ({
         id: r.id, tick: r.tick, timestamp: new Date(r.ts).toISOString(), agentId: r.agent_id, type: r.type,
         message: r.message, payload: r.payload ?? undefined, costUsd: r.cost_usd ?? undefined, tokens: r.tokens ?? undefined,
@@ -157,7 +159,8 @@ export class PostgresAdapter implements PersistenceAdapter {
       await upsert("experiments", data.experiments);
       await upsert("sources", data.sources);
       await upsert("leads", data.leads.filter((l) => l.updatedAt > meta.since));
-      await upsert("meta", [{ id: "meta", policy: data.policy, counters: data.counters, suppression: data.suppression, jarvis: data.jarvis } as never]);
+      await upsert("meta", [{ id: "meta", policy: data.policy, counters: data.counters, suppression: data.suppression, jarvis: data.jarvis, reports: data.reports } as never]);
+      await upsert("clients", data.clients);
       // Decisiones: se sincroniza el conjunto exacto (la autonomía poda las resueltas antiguas)
       await upsert("decisions", data.decisions);
       await client.query("DELETE FROM office_docs WHERE collection='decisions' AND NOT (id = ANY($1))", [data.decisions.map((x) => x.id)]);

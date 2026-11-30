@@ -115,6 +115,17 @@ function execute(d: OfficeData, action: DecisionAction, dec: Decision, now: stri
       if (a) a.capacity = Math.max(1, Math.min(20, action.capacity));
       return;
     }
+    case "save_client": {
+      // Llamada de éxito: el cliente vuelve a estar contento
+      const c = d.clients.find((x) => x.id === action.clientId);
+      if (c && c.status === "active") { c.health = 80; d.counters.money.saved += 1; }
+      return;
+    }
+    case "select_offer_variant": {
+      const t = d.counters.offerTest;
+      if (t && t.variants.some((v) => v.id === action.variantId)) { t.status = "decided"; t.winnerId = action.variantId; }
+      return;
+    }
     case "new_experiment": {
       for (const e of d.experiments) if (e.status === "running") e.status = "decided";
       return; // el Copywriter crea uno nuevo en el siguiente tick

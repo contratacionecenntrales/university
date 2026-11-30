@@ -1,7 +1,7 @@
 // Economía unitaria y cuello de botella (marcos de Hormozi):
 // - LTGP:CAC >= 3:1 -> el negocio puede escalar; < 1 -> cada cliente cuesta más de lo que deja.
 // - Se arregla UNA cosa: la etapa del embudo más alejada de su referencia.
-import type { FunnelStep, OfficeData } from "@/domain/types";
+import type { FunnelStep, OfferTest, OfficeData, SegmentStats, WeeklyReport } from "@/domain/types";
 
 /** Referencias orientativas de un embudo B2B sano (ajustables). */
 export const BENCHMARKS = { reply: 0.08, book: 0.4, show: 0.7, close: 0.3 } as const;
@@ -37,8 +37,32 @@ export interface Bottleneck {
   advice: string[];
 }
 
+export interface SegmentRow extends SegmentStats {
+  key: string;
+  replyRate: number;
+  winRate: number;
+  /** Ingreso por cada lead contactado: dónde rinde más cada contacto. */
+  revenuePerContact: number;
+}
+
+export interface ClientsSummary {
+  active: number;
+  churned: number;
+  atRisk: number;
+  avgHealth: number | null;
+  churnRatePct: number;
+  annual: number;
+  testimonials: number;
+  /** Clientes activos con salud < 40, de peor a mejor (máx. 10). */
+  atRiskList: { id: string; company: string; health: number }[];
+}
+
 export interface Economics {
   unit: UnitEconomics;
+  segments: { bySource: SegmentRow[]; bySector: SegmentRow[] };
+  clients: ClientsSummary;
+  offerTest: OfferTest | null;
+  reports: WeeklyReport[];
   funnel: FunnelRates;
   bottleneck: Bottleneck;
   speedToLead: number | null;
@@ -126,11 +150,37 @@ export function findBottleneck(d: Readonly<OfficeData>): Bottleneck {
   return { constraint: worst.c, ...ADVICE[worst.c], metric: worst.metric };
 }
 
+export function segmentRows(map: Record<string, SegmentStats>): SegmentRow[] {
+  return Object.entries(map).map(([key, s]) => ({
+    key, ...s,
+    replyRate: s.contacted ? s.replied / s.contacted : 0,
+    winRate: s.contacted ? s.won / s.contacted : 0,
+    revenuePerContact: s.contacted ? Math.round((s.revenue / s.contacted) * 100) / 100 : 0,
+  })).sort((a, b) => b.revenue - a.revenue || b.contacted - a.contacted);
+}
+
+export function clientsSummary(d: Readonly<OfficeData>): ClientsSummary {
+  const active = d.clients.filter((c) => c.status === "active");
+  const churned = d.clients.length - active.length;
+  return {
+    active: active.length, churned, atRisk: active.filter((c) => c.health < 40).length,
+    avgHealth: active.length ? Math.round(active.reduce((a, c) => a + c.health, 0) / active.length) : null,
+    churnRatePct: d.clients.length ? Math.round((churned / d.clients.length) * 1000) / 10 : 0,
+    annual: d.clients.filter((c) => c.prepaidUntilDay !== null).length,
+    testimonials: d.clients.filter((c) => c.testimonial).length,
+    atRiskList: active.filter((c) => c.health < 40).sort((a, b) => a.health - b.health).slice(0, 10).map((c) => ({ id: c.id, company: c.company, health: c.health })),
+  };
+}
+
 export function economics(d: Readonly<OfficeData>, mode: "simulation" | "live" = "simulation"): Economics {
   const m = d.counters.money;
   const meetings = (d.counters.funnel?.showed ?? 0) + m.noShows;
   return {
     unit: unitEconomics(d, mode),
+    segments: { bySource: segmentRows(d.counters.bySource), bySector: segmentRows(d.counters.bySector) },
+    clients: clientsSummary(d),
+    offerTest: d.counters.offerTest,
+    reports: d.reports.slice(-6),
     funnel: funnelRates(d),
     bottleneck: findBottleneck(d),
     speedToLead: m.speedCount ? Math.round((m.speedSum / m.speedCount) * 10) / 10 : null,

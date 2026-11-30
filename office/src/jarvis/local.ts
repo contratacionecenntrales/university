@@ -16,7 +16,7 @@ const RISK_ES: Record<string, string> = { low: "bajo", medium: "medio", high: "a
 const STAGE_ES: Record<string, string> = { sourced: "captados", enriched: "enriquecidos", verified: "verificados", qualified: "cualificados",
   contacted: "contactados", replied: "respondieron", meeting: "con reunión", won: "ganados", lost: "perdidos", disqualified: "descartados", unsubscribed: "bajas" };
 
-const HELP = "Puedo, por ejemplo: «¿cómo vamos?», «¿cuánto facturamos?», «¿cuál es mi cuello de botella?», «¿qué decisiones hay?», «aprueba las de bajo riesgo», «pausa el email», " +
+const HELP = "Puedo, por ejemplo: «¿cómo vamos?», «¿cuánto facturamos?», «¿cuál es mi cuello de botella?», «¿qué fuente rinde más?», «clientes en riesgo», «informe semanal», «¿qué decisiones hay?», «aprueba las de bajo riesgo», «pausa el email», " +
   "«reanuda el agente de voz», «¿qué hace el copywriter?», «lanza 50 ciclos», «activa el piloto automático», «busca clínicas en Madrid», " +
   "«¿cómo va el test A/B?», «recuerda: no contactar academias los viernes» o «sube la cuota diaria a 400» (te lo propongo para confirmar).";
 
@@ -75,6 +75,31 @@ export async function interpret(engine: Engine, raw: string, ctx: ToolContext): 
     return `${e.clients} clientes, ${eur(e.cashEur)} cobrados y ${eur(e.mrrEur)} de MRR. Cada cliente deja ${eur(e.ltgpPerClientEur)} de beneficio bruto y cuesta ${eur(e.cacEur)} conseguirlo: ` +
       `ratio ${e.ltgpToCac} a 1, ${verdict}. Palancas: ${e.palancas.upsells} upsells, ${e.palancas.downsells} downsells, ${e.palancas.referidos} referidos y ${e.palancas.reactivados} reactivaciones` +
       (e.palancas.asistenciaPct !== null ? `; asistencia a reuniones del ${e.palancas.asistenciaPct}%.` : ".");
+  }
+
+  // informe semanal
+  if (/(informe|resumen) (semanal|de la semana)|como fue la semana|balance semanal/.test(t)) {
+    const c = await run<{ ultimoInforme: string | null }>("clientes", {}, ctx);
+    if (c.ultimoInforme) return c.ultimoInforme;
+    return "El primer informe semanal llega al completar 7 días de trabajo. Mientras tanto: " + (await overview(ctx, false));
+  }
+  // por fuente / sector
+  const seg = t.match(/(que|cual|cuales).*(fuente|sector|canal)(es)?.*(mejor|mas|rinde|factura|convierte)|(rendimiento|resultados) por (fuente|sector)/);
+  if (seg) {
+    const por = /sector/.test(t) ? "sector" : "fuente";
+    const rows = await run<{ segmento: string; clientes: number; ingresos: number; ingresoPorContacto: number; contactados: number }[]>("rendimiento_por_segmento", { por }, ctx);
+    const valid = rows.filter((r) => r.contactados >= 10);
+    if (!valid.length) return `Aún no hay datos suficientes por ${por}.`;
+    const best = [...valid].sort((a, b) => b.ingresoPorContacto - a.ingresoPorContacto)[0]!;
+    return `Por ${por}, lo que más rinde por cada contacto es ${best.segmento}: ${best.ingresoPorContacto} € por contacto y ${best.clientes} clientes. ` +
+      `Ranking por ingresos: ${valid.slice(0, 4).map((r) => `${r.segmento} ${r.ingresos.toLocaleString("es-ES")} €`).join(", ")}. Pon más volumen donde más rinde cada contacto.`;
+  }
+  // clientes y bajas
+  if (/(clientes? en riesgo|bajas|churn|cartera|retencion|cuantos clientes)/.test(t)) {
+    const c = await run<{ active: number; churned: number; atRisk: number; avgHealth: number | null; annual: number; testimonials: number; enRiesgo: { empresa: string; salud: number }[] }>("clientes", {}, ctx);
+    if (!c.active && !c.churned) return "Aún no hay clientes.";
+    return `${c.active} clientes activos, ${c.churned} bajas, ${c.annual} con pago anual y ${c.testimonials} testimonios. Salud media ${c.avgHealth ?? "—"}/100. ` +
+      (c.atRisk ? `En riesgo: ${c.enRiesgo.slice(0, 4).map((x) => `${x.empresa} (${x.salud})`).join(", ")}. Te recomiendo una llamada de éxito ya.` : "Ninguno en riesgo ahora mismo.");
   }
 
   // decisiones pendientes

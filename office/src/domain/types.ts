@@ -171,7 +171,9 @@ export type DecisionAction =
   | { type: "set_tick_ms"; tickMs: number }
   | { type: "set_source_active"; sourceId: string; active: boolean }
   | { type: "new_experiment" }
-  | { type: "set_capacity"; agentId: string; capacity: number };
+  | { type: "set_capacity"; agentId: string; capacity: number }
+  | { type: "save_client"; clientId: string }
+  | { type: "select_offer_variant"; variantId: string };
 
 export interface DecisionOption {
   id: string;
@@ -270,6 +272,20 @@ export interface AutonomyPolicy {
     reactivateAfterDays: number;
   };
   /** Economía: tipo de cambio y costes fijos para calcular el CAC real. */
+  /** Palancas de crecimiento activables. */
+  growth: {
+    /** Lead magnet: la auditoría gratuita genera leads inbound (ya interesados). */
+    leadMagnet: boolean;
+    inboundPerDay: number;
+    /** Depósito al agendar (0 = desactivado): menos reservas, muchas menos ausencias. */
+    depositEur: number;
+    /** Ofrecer pago anual (10 meses por 12) al cerrar. */
+    annualOffer: boolean;
+    /** Pedir testimonio a los clientes satisfechos y usarlo como prueba social. */
+    testimonials: boolean;
+    /** Test A/B de oferta (precio/garantía). */
+    offerTesting: boolean;
+  };
   economics: {
     usdToEur: number;
     /** Herramientas, dominio, servidor, etc. por día. */
@@ -302,10 +318,88 @@ export interface MoneyCounters {
   /** Suma de ticks / minutos entre la respuesta del lead y la primera acción (speed to lead). */
   speedSum: number;
   speedCount: number;
+  /** Cobros recurrentes acumulados (cuotas mensuales tras la primera). */
+  recurringCash: number;
+  churned: number;
+  saved: number;
+  deposits: number;
+  testimonials: number;
+  annualPrepaid: number;
+  inbound: number;
+}
+
+/** Cliente activo o dado de baja: sobrevive al archivado de leads. */
+export interface ClientRecord {
+  id: string;
+  leadId: string;
+  company: string;
+  sector: string;
+  source: string;
+  offerId: string;
+  monthly: number;
+  monthlyCost: number;
+  wonTick: number;
+  /** 0..100: probabilidad de quedarse. Por debajo de 40 está en riesgo. */
+  health: number;
+  status: "active" | "churned";
+  churnTick: number | null;
+  /** Pagó el año por adelantado: no se le cobra cuota mensual hasta este día lógico. */
+  prepaidUntilDay: number | null;
+  testimonial: boolean;
+  /** Compró con garantía: si se va en el primer mes se le devuelve la primera cuota. */
+  guarantee: boolean;
+  /** Días lógicos que lleva como cliente. */
+  daysActive: number;
+  /** Encaje con el cliente ideal al cerrar (score del lead): los de peor encaje se van antes. */
+  fitScore: number;
+}
+
+/** Estadísticas por fuente o por sector (no se pierden al archivar). */
+export interface SegmentStats {
+  contacted: number;
+  replied: number;
+  meeting: number;
+  won: number;
+  revenue: number;
+}
+
+export interface OfferVariant {
+  id: string;
+  label: string;
+  setup: number;
+  guarantee: boolean;
+  offered: number;
+  won: number;
+  revenue: number;
+}
+
+/** Test A/B de oferta (precio y garantía), medido por INGRESO por oferta presentada, no por tasa de cierre. */
+export interface OfferTest {
+  id: string;
+  status: "running" | "decided";
+  variants: OfferVariant[];
+  winnerId: string | null;
+}
+
+export interface WeeklyReport {
+  id: string;
+  week: number;
+  tick: number;
+  at: string;
+  newClients: number;
+  cash: number;
+  mrr: number;
+  mrrDelta: number;
+  churned: number;
+  bottleneck: string;
+  topSource: string | null;
+  topSector: string | null;
+  text: string;
 }
 
 /** Cambio parcial de política (los objetos anidados también admiten parciales). */
-export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics">> & {
+export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics" | "growth">> & {
+  growth?: Partial<AutonomyPolicy["growth"]>;
   thresholds?: Partial<AutonomyPolicy["thresholds"]>;
   timing?: Partial<AutonomyPolicy["timing"]>;
   economics?: Partial<AutonomyPolicy["economics"]>;
@@ -327,6 +421,11 @@ export interface Counters {
   funnel: Partial<Record<FunnelStep, number>>;
   /** Dinero acumulado (no se pierde al archivar). */
   money: MoneyCounters;
+  bySource: Record<string, SegmentStats>;
+  bySector: Record<string, SegmentStats>;
+  offerTest: OfferTest | null;
+  /** Foto de los contadores al empezar la semana (para el informe semanal). */
+  weekStart: { week: number; days: number; clients: number; cash: number; mrr: number; churned: number };
   sentToday: number;
   costTodayUsd: number;
   tokensToday: number;
@@ -382,6 +481,8 @@ export interface OfficeData {
   suppression: string[];
   /** Conversación con Jarvis y acciones propuestas pendientes de confirmar. */
   jarvis: JarvisState;
+  clients: ClientRecord[];
+  reports: WeeklyReport[];
 }
 
 export interface GlobalMetrics {

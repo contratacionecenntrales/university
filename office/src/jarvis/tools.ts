@@ -167,6 +167,29 @@ export const TOOLS: JarvisTool[] = [
   }),
 
   tool({
+    name: "rendimiento_por_segmento", level: "read",
+    description: "Rendimiento por fuente de leads y por sector: contactados, respuestas, clientes, ingresos e ingreso por contacto. Úsala para decidir dónde poner más volumen.",
+    schema: z.object({ por: z.enum(["fuente", "sector"]).optional() }),
+    run: async ({ por }, ctx) => read(ctx, (d) => {
+      const e = economics(d, ctx.engine.mode);
+      const rows = (por === "sector" ? e.segments.bySector : e.segments.bySource).slice(0, 8);
+      return rows.map((r) => ({ segmento: r.key, contactados: r.contacted, respuestas: r.replied, clientes: r.won, ingresos: Math.round(r.revenue), ingresoPorContacto: r.revenuePerContact }));
+    }),
+  }),
+
+  tool({
+    name: "clientes", level: "read",
+    description: "Cartera de clientes: activos, bajas, en riesgo (salud < 40), salud media, pagos anuales, testimonios, test de oferta e informe semanal más reciente.",
+    schema: z.object({}),
+    run: async (_i, ctx) => read(ctx, (d) => {
+      const e = economics(d, ctx.engine.mode);
+      return { ...e.clients, enRiesgo: e.clients.atRiskList.map((c) => ({ empresa: c.company, salud: c.health })),
+        testOferta: e.offerTest ? { estado: e.offerTest.status, ganadora: e.offerTest.winnerId, variantes: e.offerTest.variants.map((v) => ({ v: v.label, ofertas: v.offered, cierres: v.won, ingresoPorOferta: v.offered ? Math.round(v.revenue / v.offered) : 0 })) } : null,
+        ultimoInforme: d.reports.at(-1)?.text ?? null };
+    }),
+  }),
+
+  tool({
     name: "cuello_de_botella", level: "read",
     description: "Detecta la etapa del embudo que más frena el crecimiento (teoría de restricciones) y devuelve qué hacer. Úsala para '¿qué mejoro?', '¿cómo crezco?'.",
     schema: z.object({}),

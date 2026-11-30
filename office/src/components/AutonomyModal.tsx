@@ -30,6 +30,14 @@ export function AutonomyModal({ open, onClose, snap }: { open: boolean; onClose:
   };
   const num = (v: string) => (v === "" ? 0 : Number(v));
   const t = p.thresholds;
+  const g = p.growth;
+  const setG = (patch: Partial<AutonomyPolicy["growth"]>) => setP({ ...p, growth: { ...g, ...patch } });
+  const growthToggles: { key: "leadMagnet" | "annualOffer" | "testimonials" | "offerTesting"; title: string; hint: string }[] = [
+    { key: "leadMagnet", title: "Lead magnet (auditoría gratuita)", hint: "Captación entrante: leads que piden la auditoría y van directos a agendar." },
+    { key: "annualOffer", title: "Oferta de pago anual", hint: "12 meses por el precio de 10: más caja hoy, menos bajas." },
+    { key: "testimonials", title: "Testimonios automáticos", hint: "Pide caso de éxito a clientes sanos y lo usa como prueba social." },
+    { key: "offerTesting", title: "Test de oferta (garantía vs. precio)", hint: "Elige por ingreso por oferta, no por tasa de cierre." },
+  ];
 
   return (
     <Modal open={open} onClose={onClose} title="⚙ Autonomy Engine · políticas">
@@ -70,6 +78,21 @@ export function AutonomyModal({ open, onClose, snap }: { open: boolean; onClose:
         </Field>
         <Field label="Resumen del Director cada (horas, modo real)">
           <input type="number" min={1} className={inputCls} value={p.timing.directorSummaryEveryHours} onChange={(e) => setP({ ...p, timing: { ...p.timing, directorSummaryEveryHours: num(e.target.value) } })} />
+        </Field>
+      </div>
+      <h3 className="mb-2 mt-5 text-sm font-semibold">Crecimiento (modelo de dinero)</h3>
+      <div className="grid gap-3 sm:grid-cols-2" data-testid="growth-policy">
+        {growthToggles.map((x) => (
+          <label key={x.key} className="flex items-start gap-2 rounded-xl border border-line bg-panel-2 p-3 text-sm">
+            <input type="checkbox" className="mt-1" checked={g[x.key]} onChange={(e) => setG({ [x.key]: e.target.checked })} />
+            <span><b>{x.title}</b><br /><span className="text-xs text-muted">{x.hint}</span></span>
+          </label>
+        ))}
+        <Field label="Leads entrantes por día (simulación)" hint="Volumen del lead magnet en modo simulado.">
+          <input type="number" min={0} max={500} className={inputCls} value={g.inboundPerDay} onChange={(e) => setG({ inboundPerDay: num(e.target.value) })} />
+        </Field>
+        <Field label="Señal para reservar reunión (€)" hint="0 = sin señal. Con señal se presentan más, pero algunos no reservan; se descuenta del alta.">
+          <input type="number" min={0} className={inputCls} value={g.depositEur} onChange={(e) => setG({ depositEur: num(e.target.value) })} />
         </Field>
       </div>
       <h3 className="mb-2 mt-5 text-sm font-semibold">Conectores</h3>

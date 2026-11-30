@@ -10,6 +10,7 @@ import { createRng, type Rng, uid } from "@/lib/sim";
 
 import { applyCallOutcome, registerReply } from "@/agents/behaviors";
 import { countFunnel, pauseAgent, resumeAgent, type TickCtx } from "./context";
+import { churnClient } from "./money";
 import { resolveDecision } from "./decisions";
 import { buildSnapshot } from "./snapshot";
 import { runTick } from "./tick";
@@ -98,7 +99,8 @@ export class Engine {
       const t = { ...d.policy.thresholds, ...(patch.thresholds ?? {}) };
       const timing = { ...d.policy.timing, ...(patch.timing ?? {}) };
       const economics = { ...d.policy.economics, ...(patch.economics ?? {}) };
-      d.policy = { ...d.policy, ...patch, thresholds: t, timing, economics };
+      const growth = { ...d.policy.growth, ...(patch.growth ?? {}) };
+      d.policy = { ...d.policy, ...patch, thresholds: t, timing, economics, growth };
       d.policy.tickMs = Math.min(60_000, Math.max(250, d.policy.tickMs));
       d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: new Date().toISOString(), agentId: "director", type: "system",
         message: `Política actualizada: ${Object.keys(patch).join(", ")}` });
@@ -180,7 +182,7 @@ export class Engine {
   async brainDelete(id: string) { await this.store.mutate((d) => { deleteEntry(d, id); this.store.markBrainDeleted(id); }); await this.broadcast(); }
 
   /** Entrada de leads reales (webhook de n8n, Apify, formularios...). */
-  async ingestLeads(raw: { company: string; email?: string | null; phone?: string | null; sector?: string; city?: string; contact?: string; website?: string; employees?: number }[], source: string) {
+  async ingestLeads(raw: { company: string; email?: string | null; phone?: string | null; sector?: string; city?: string; contact?: string; website?: string; employees?: number; inbound?: boolean }[], source: string) {
     const res = await this.store.mutate((d) => {
       const now = new Date().toISOString();
       let created = 0, duplicates = 0;
@@ -198,10 +200,12 @@ export class Engine {
           id: uid("lead"), company: r.company.trim().slice(0, 160), contact: r.contact ?? "", email: r.email ?? null, phone: r.phone ?? null,
           sector: r.sector ?? "desconocido", city: r.city ?? "", employees: r.employees ?? 0, channel: r.email ? "email" : "phone",
           stage: "sourced", score: 0, source, variantId: null, touches: 0, lastTouchTick: null, lastTouchAt: null, lockedBy: null, lockUntilTick: null,
-          history: [{ at: now, agentId: "prospector", action: "ingesta", detail: source }], metadata: { website: r.website ?? null },
+          history: [{ at: now, agentId: "prospector", action: r.inbound ? "inbound" : "ingesta", detail: source }],
+          metadata: { website: r.website ?? null, ...(r.inbound ? { inbound: true } : {}) },
           createdAt: now, updatedAt: now,
         };
         d.leads.push(lead);
+        if (r.inbound) d.counters.money.inbound += 1;
         created++;
       }
       const src = d.sources.find((s) => s.id === source);
@@ -213,7 +217,7 @@ export class Engine {
   }
 
   /** Desenlaces reales que llegan por webhook (respuesta, rebote, queja, llamada). */
-  async externalEvent(e: { type: "reply" | "bounce" | "spam" | "unsubscribe" | "call" | "meeting"; leadId?: string; email?: string; positive?: boolean; outcome?: string; objection?: string; showed?: boolean }) {
+  async externalEvent(e: { type: "reply" | "bounce" | "spam" | "unsubscribe" | "call" | "meeting" | "payment" | "churn"; leadId?: string; email?: string; positive?: boolean; outcome?: string; objection?: string; showed?: boolean; amount?: number }) {
     await this.store.mutate((d) => {
       const lead = d.leads.find((l) => (e.leadId && l.id === e.leadId) || (e.email && l.email?.toLowerCase() === e.email.toLowerCase()));
       if (!lead) throw new Error("Lead no encontrado");
@@ -229,6 +233,14 @@ export class Engine {
         // El calendario informa si se presentó; el Cierre actúa en su siguiente ciclo
         if (e.showed === false) lead.metadata.noShowReported = true; // el Cierre lo reagenda o lo da por perdido
         else { lead.metadata.showed = true; countFunnel(d, lead, "showed"); }
+      } else if (e.type === "payment" || e.type === "churn") {
+        const client = d.clients.find((c) => c.leadId === lead.id && c.status === "active");
+        if (!client) throw new Error("Cliente activo no encontrado para ese lead");
+        if (e.type === "payment") {
+          const amount = e.amount ?? client.monthly;
+          d.counters.money.cash += amount;
+          d.counters.money.recurringCash += amount;
+        } else churnClient(d, client, client.guarantee && client.daysActive <= 30);
       }
     });
     await this.broadcast();

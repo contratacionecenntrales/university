@@ -47,6 +47,7 @@ export function checkInvariants(d: OfficeData, opts: { stuckTicks?: number } = {
     if (l.touches > (l.metadata.reactivated ? 4 : 3)) errs.push(`${l.company}: ${l.touches} toques`);
     if (l.metadata.reactivated && !l.metadata.softLost) errs.push(`${l.company}: reactivado sin ser pérdida blanda`);
     if (l.stage === "won" && !l.deal) errs.push(`${l.company}: ganado sin acuerdo registrado`);
+    if (l.stage === "won" && !(d.clients ?? []).some((c) => c.leadId === l.id)) errs.push(`${l.company}: ganado sin ficha de cliente`);
     if (l.lockedBy && (l.lockUntilTick ?? -1) < tick - 1) errs.push(`lock caducado sin liberar en ${l.id}`);
     if (["contacted", "replied", "meeting", "won"].includes(l.stage) && !l.email && !l.phone) errs.push(`${l.id} en ${l.stage} sin canal`);
     // Leads "vivos" que nadie atiende: replied sin ruta de salida durante demasiado tiempo
@@ -80,6 +81,23 @@ export function checkInvariants(d: OfficeData, opts: { stuckTicks?: number } = {
     for (const v of x.variants) if (v.replies > v.sent + 5) errs.push(`variante ${v.label} con más respuestas que envíos`);
   }
   if (d.experiments.filter((x) => x.status === "running").length > 1) errs.push("más de un experimento en curso");
+
+  // Cartera: contadores coherentes con las fichas
+  const clients = d.clients ?? [];
+  if (clients.length !== d.counters.money.clients) errs.push(`fichas de cliente (${clients.length}) ≠ clientes contados (${d.counters.money.clients})`);
+  if (clients.filter((c) => c.status === "churned").length !== d.counters.money.churned) errs.push("bajas contadas ≠ fichas de baja");
+  for (const c of clients) if (c.health < 0 || c.health > 100) errs.push(`${c.company}: salud fuera de rango (${c.health})`);
+  const mrr = clients.filter((c) => c.status === "active").reduce((a, c) => a + c.monthly, 0);
+  if (Math.abs(mrr - d.counters.money.mrr) > 0.01) errs.push(`MRR (${d.counters.money.mrr}) ≠ suma de cuotas activas (${mrr})`);
+
+  // Embudo monótono, global y por segmento
+  const f = d.counters.funnel;
+  if ((f.replied ?? 0) > (f.contacted ?? 0) || (f.meeting ?? 0) > (f.replied ?? 0)) errs.push(`embudo no monótono: ${JSON.stringify(f)}`);
+  for (const kind of ["bySource", "bySector"] as const) {
+    for (const [k, sg] of Object.entries(d.counters[kind] ?? {})) {
+      if (sg.replied > sg.contacted || sg.meeting > sg.replied) errs.push(`${kind}/${k}: embudo no monótono (${sg.contacted}/${sg.replied}/${sg.meeting})`);
+    }
+  }
 
   // Eventos en orden
   for (let i = 1; i < d.events.length; i++) if (d.events[i]!.tick < d.events[i - 1]!.tick) { errs.push("eventos desordenados"); break; }

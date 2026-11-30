@@ -5,6 +5,8 @@ import { buildConnectors } from "@/connectors";
 import { PostgresAdapter } from "@/db/adapters";
 import { createRng } from "@/lib/sim";
 import { Engine } from "@/orchestrator/engine";
+import { weeklyReport } from "@/orchestrator/growth";
+import { closeDeal } from "@/orchestrator/money";
 import { globalMetrics } from "@/orchestrator/snapshot";
 
 import { checkInvariants } from "./invariants";
@@ -49,6 +51,29 @@ describe.skipIf(!URL)("PostgresAdapter (base de datos real)", () => {
     expect(fresh?.counters?.tick).toBe(0);
     expect(fresh?.leads).toEqual([]);
     expect(fresh?.events).toEqual([]);
+  }, 60_000);
+
+  it("guarda fichas de cliente, bajas e informes semanales; el reinicio los borra", async () => {
+    const a1 = mk();
+    await a1.clear();
+    const e1 = engine(a1, 4);
+    await e1.runTicks(30);
+    await e1.store.mutate((d) => {
+      const ls = d.leads.slice(0, 2);
+      for (const l of ls) { l.stage = "won"; closeDeal(d, l, new Date().toISOString()); }
+      d.clients[1]!.health = 33;
+      weeklyReport({ d, tick: d.counters.tick, now: new Date().toISOString(), rng: createRng(1), connectors: buildConnectors(), mode: "simulation", work: new Map() });
+    });
+    await e1.runTicks(1);
+    const before = await e1.store.read((d) => structuredClone(d));
+    const after = await mk().load();
+    expect(after?.clients?.map((c) => [c.id, c.health, c.status])).toEqual(before.clients.map((c) => [c.id, c.health, c.status]));
+    expect(after?.reports?.map((r) => r.text)).toEqual(before.reports.map((r) => r.text));
+    expect(after?.counters?.money).toEqual(before.counters.money);
+    await e1.reset();
+    const fresh = await mk().load();
+    expect(fresh?.clients ?? []).toEqual([]);
+    expect(fresh?.reports ?? []).toEqual([]);
   }, 60_000);
 
   it("archiva leads (los mueve, no los borra), poda decisiones y conserva toda la auditoría de eventos", async () => {

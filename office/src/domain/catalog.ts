@@ -213,6 +213,7 @@ export function defaultPolicy(): AutonomyPolicy {
     timing: { followupAfterHours: 72, callRetryAfterHours: 24, closeAfterMeetingHours: 24, leadFetchEveryMinutes: 60, directorSummaryEveryHours: 6, reactivateAfterDays: 60 },
     // fixedCostPerDayEur: herramientas, dominios, servidor y la parte de tu tiempo de supervisión
     economics: { usdToEur: 0.92, fixedCostPerDayEur: 120, expectedLifetimeMonths: 14 },
+    growth: { leadMagnet: true, inboundPerDay: 6, depositEur: 0, annualOffer: true, testimonials: true, offerTesting: true },
   };
 }
 

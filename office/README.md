@@ -39,7 +39,23 @@ El sistema no solo mide actividad, mide **dinero**:
   - **referidos** de cada cliente ganado;
   - **reactivación de la base de datos:** un único mensaje a los leads perdidos "en blando",
     nunca a quien dijo que no ni a quien pidió la baja.
-- Jarvis responde a «¿cuánto facturamos?» y «¿cuál es mi cuello de botella?».
+- **Crecimiento y retención** (configurable en ⚙ Autonomía → «Crecimiento»):
+  - **lead magnet:** la auditoría gratuita trae leads entrantes que van directos a agendar;
+  - **señal para reservar** (opcional): sube la asistencia y se descuenta del alta;
+  - **test de oferta** garantía frente a precio: gana la que más **ingresa por oferta presentada**,
+    no la que más cierra;
+  - **pago anual** (12 meses por el precio de 10): más caja hoy;
+  - **testimonios** de clientes sanos que se guardan en el Shared Brain y suben la respuesta en su sector;
+  - **salud de cada cliente:** los de peor encaje se desgastan antes; por debajo de 40 se propone una
+    llamada de éxito; si se da de baja con garantía en el primer mes se devuelve la cuota;
+  - **rendimiento por fuente y por sector** (ingreso por contacto) e **informe semanal** automático de Jarvis.
+- En modo real, los cobros y las bajas llegan por webhook (`payment` y `churn` en `/api/webhooks/events`).
+- Jarvis responde a «¿cuánto facturamos?», «¿cuál es mi cuello de botella?», «¿qué fuente rinde más?»,
+  «clientes en riesgo» e «informe semanal».
+
+![Clientes, test de oferta y segmentos](../docs/negocio-clientes.png)
+![Segmentos e informe semanal](../docs/negocio-segmentos.png)
+![Políticas de crecimiento](../docs/autonomia-crecimiento.png)
 
 ## Modo Jarvis (`/jarvis`): asistente por voz
 
@@ -234,16 +250,18 @@ npm run soak           # 5 semillas × 2000 ticks informando de invariantes rota
 
 | Comando | Qué cubre |
 |---|---|
-| `npm test` | **88 pruebas** (incluidas 17 del modelo de dinero) (+3 de Postgres si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
+| `npm test` | **113 pruebas** (incluidas 42 del modelo de dinero y crecimiento) (+4 de Postgres si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
 | `npm run test:integration` | Compila y arranca el servidor de producción: **19 pruebas de API** (Jarvis, auth, validación, SSE, decisiones, webhooks con secreto, persistencia tras reiniciar) y **14 E2E en Chromium + 9 del modo Jarvis por voz** (Jarvis por chat y confirmación, mapa, ficha, chat, decisiones, Shared Brain, Lead Vault, autonomía, filtros, zoom/arrastre, móvil, modo claro, cero errores de consola) |
-| `TEST_DATABASE_URL=postgresql://… npm run test:postgres` | Adaptador Postgres contra una base real: ida y vuelta, archivado, poda, auditoría completa de eventos, reinicio |
+| `TEST_DATABASE_URL=postgresql://… npm run test:postgres` | Adaptador Postgres contra una base real: ida y vuelta (incluidos clientes e informes), archivado, poda, auditoría completa de eventos, reinicio |
 
 Las **invariantes** (`tests/invariants.ts`) definen lo que nunca puede pasar, por ejemplo:
 - leads duplicados o atascados sin nadie que los atienda;
 - emails a personas dadas de baja;
 - decisiones críticas resueltas por la autonomía;
 - más de un experimento en curso;
-- locks caducados sin liberar.
+- locks caducados sin liberar;
+- un ganado sin ficha de cliente, un MRR que no cuadra con las cuotas activas o un embudo que no es
+  monótono (más respuestas que contactos), en total o por fuente y sector.
 
 ### Tiempo: simulación frente a modo real
 

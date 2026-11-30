@@ -3,6 +3,7 @@ import { RISK_ORDER, type LeadStage } from "@/domain/types";
 
 import { dayKey, emit, resumeAgent, type TickCtx } from "./context";
 import { resolveDecision } from "./decisions";
+import { onNewDay } from "./growth";
 
 const SPENDING_AGENTS = ["copywriter", "sequencer", "messenger", "caller", "enricher", "prospector"];
 const TERMINAL = new Set<LeadStage>(["won", "lost", "disqualified", "unsubscribed"]);
@@ -30,6 +31,7 @@ export function runAutonomy(ctx: TickCtx): void {
     // Las alertas "una vez al día" de días anteriores ya no sirven
     for (const k of Object.keys(d.counters.cooldowns)) if (k.startsWith("budget-")) delete d.counters.cooldowns[k];
     emit(ctx, { agentId: "director", type: "system", message: `Nuevo día (${today}): contadores diarios reiniciados` });
+    onNewDay(ctx);
   }
 
   // 2) Tope de presupuesto: pausa a los agentes que generan coste

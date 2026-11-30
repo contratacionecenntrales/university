@@ -8,6 +8,9 @@ import { Chip, Modal } from "./ui";
 
 const eur = (n: number) => `${Math.round(n).toLocaleString("es-ES")} €`;
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+/** Segmento con más ingreso por contacto (con muestra mínima). */
+const bestSeg = (rows: readonly { key: string; contacted: number; revenuePerContact: number }[]) =>
+  [...rows].filter((r) => r.contacted >= 10).sort((a, b) => b.revenuePerContact - a.revenuePerContact)[0]?.key;
 
 function Stat({ value, label, hint, tone }: { value: string; label: string; hint?: string; tone?: "ok" | "warn" | "bad" }) {
   const color = tone === "ok" ? "text-working" : tone === "warn" ? "text-needs" : tone === "bad" ? "text-paused" : "";
@@ -31,6 +34,8 @@ export function BusinessModal({ open, onClose, snap }: { open: boolean; onClose:
     { key: "close", label: "Cierre", from: "presentados", to: "ganados" },
   ];
   const m = e.money;
+  const c = e.clients;
+  const atRisk = c.atRiskList.slice(0, 6);
   return (
     <Modal open={open} onClose={onClose} title="💰 Negocio · modelo de dinero" wide>
       <div className="space-y-5">
@@ -91,9 +96,74 @@ export function BusinessModal({ open, onClose, snap }: { open: boolean; onClose:
             <Stat value={String(m.reactivated)} label="Reactivaciones" hint="leads «casi» recuperados" />
             <Stat value={String(m.reminders)} label="Recordatorios" />
             <Stat value={e.showRatePct === null ? "—" : `${e.showRatePct}%`} label="Asistencia" hint={`${m.noShows} ausencias (se reagendan una vez)`} />
-            <Stat value={e.speedToLead === null ? "—" : e.speedToLead < 1 ? "inmediata" : `${e.speedToLead} ${snap.mode === "simulation" ? "ciclos" : "min"}`} label="Velocidad de respuesta" hint="de la respuesta del lead a la primera acción" />
+            <Stat value={e.speedToLead === null ? "—" : e.speedToLead < 1 ? "inmediata" : `${e.speedToLead} ${snap.mode === "simulation" ? (e.speedToLead === 1 ? "ciclo" : "ciclos") : "min"}`} label="Velocidad de respuesta" hint="de la respuesta del lead a la primera acción" />
             <Stat value={String(e.funnel.counts.won)} label="Ganados (total)" />
           </div>
+        </section>
+
+        <section data-testid="clients-section">
+          <h3 className="mb-2 text-sm font-semibold">Clientes y retención</h3>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Stat value={String(c.active)} label="Activos" />
+            <Stat value={String(c.churned)} label="Bajas" hint={`${c.churnRatePct}% del total`} tone={c.churnRatePct > 10 ? "warn" : undefined} />
+            <Stat value={String(c.atRisk)} label="En riesgo" hint="salud < 40: llamada de éxito" tone={c.atRisk ? "bad" : undefined} />
+            <Stat value={c.avgHealth === null ? "—" : `${c.avgHealth}/100`} label="Salud media" tone={c.avgHealth === null ? undefined : c.avgHealth >= 60 ? "ok" : "warn"} />
+            <Stat value={eur(m.recurringCash)} label="Cobros recurrentes" hint="cuotas mensuales cobradas" />
+            <Stat value={String(c.annual)} label="Pago anual" hint="12 meses por el precio de 10, por adelantado" />
+            <Stat value={String(c.testimonials)} label="Testimonios" hint="prueba social para cerrar" />
+            <Stat value={String(m.inbound)} label="Leads entrantes" hint="lead magnet" />
+          </div>
+          {atRisk.length > 0 && <p className="mt-2 text-xs text-paused">En riesgo: {atRisk.map((x) => `${x.company} (${x.health})`).join(", ")}</p>}
+        </section>
+
+        {e.offerTest && (
+          <section data-testid="offer-test">
+            <h3 className="mb-2 text-sm font-semibold">Test de oferta · {e.offerTest.status === "decided" ? "decidido" : "en curso"}</h3>
+            <table className="w-full text-sm tabular-nums">
+              <thead className="text-left text-xs text-muted"><tr><th className="py-1">Variante</th><th>Ofertas</th><th>Cierres</th><th>Cierre</th><th>Ingreso/oferta</th></tr></thead>
+              <tbody>
+                {e.offerTest.variants.map((v) => (
+                  <tr key={v.id} className={`border-t border-line ${e.offerTest?.winnerId === v.id ? "text-working" : ""}`}>
+                    <td className="py-1">{e.offerTest?.winnerId === v.id ? "★ " : ""}{v.label}</td>
+                    <td>{v.offered}</td><td>{v.won}</td><td>{v.offered ? pct(v.won / v.offered) : "—"}</td>
+                    <td>{v.offered ? eur(v.revenue / v.offered) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-1 text-xs text-muted">Gana la que más ingresa por cada oferta presentada, no la que más cierra.</p>
+          </section>
+        )}
+
+        <section className="grid gap-4 sm:grid-cols-2" data-testid="segments">
+          {([["Por fuente", e.segments.bySource], ["Por sector", e.segments.bySector]] as const).map(([title, rows]) => (
+            <div key={title}>
+              <h3 className="mb-2 text-sm font-semibold">{title}</h3>
+              {rows.length === 0 ? <p className="text-xs text-muted">Sin datos todavía.</p> : (
+                <table className="w-full text-xs tabular-nums">
+                  <thead className="text-left text-muted"><tr><th className="py-1">Segmento</th><th>Contact.</th><th>Resp.</th><th>Clientes</th><th>€/contacto</th></tr></thead>
+                  <tbody>
+                    {rows.slice(0, 8).map((r) => (
+                      <tr key={r.key} className={`border-t border-line ${r.key === bestSeg(rows) ? "text-working" : ""}`}>
+                        <td className="max-w-[9rem] truncate py-1" title={r.key}>{r.key}</td><td>{r.contacted}</td><td>{pct(r.replyRate)}</td><td>{r.won}</td><td>{eur(r.revenuePerContact)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          ))}
+        </section>
+
+        <section data-testid="weekly-reports">
+          <h3 className="mb-2 text-sm font-semibold">Informes semanales</h3>
+          {e.reports.length === 0 ? <p className="text-xs text-muted">El primer informe llega al completar 7 días de trabajo.</p> : (
+            <ul className="space-y-2">
+              {[...e.reports].reverse().map((r) => (
+                <li key={r.id} className="rounded-xl border border-line bg-panel-2 p-3 text-sm">{r.text}</li>
+              ))}
+            </ul>
+          )}
         </section>
 
         <section>

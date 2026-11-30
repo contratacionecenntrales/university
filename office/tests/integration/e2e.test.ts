@@ -151,8 +151,15 @@ describe("Oficina virtual en el navegador", () => {
     const modal = page.getByRole("dialog").filter({ hasText: "Autonomy Engine" });
     await modal.locator("select").first().selectOption("medium");
     await expect.poll(() => modal.getByText("○ simulado").first().isVisible()).toBe(true);
+    // Crecimiento: señal para reservar y oferta anual
+    const growth = modal.getByTestId("growth-policy");
+    await growth.getByLabel(/Señal para reservar/).fill("40");
+    await growth.getByLabel(/Oferta de pago anual/).uncheck();
     await modal.getByRole("button", { name: "Guardar políticas" }).click();
     await expect.poll(async () => (await state()).policy.autoResolveMaxRisk).toBe("medium");
+    const g = (await state()).policy.growth;
+    expect(g).toMatchObject({ depositEur: 40, annualOffer: false, leadMagnet: true });
+    await s.api("/api/policy", { method: "PATCH", json: { growth: { depositEur: 0, annualOffer: true } } });
   });
 
   it("filtros de zona/estado atenúan el resto de agentes", async () => {
@@ -238,9 +245,12 @@ describe("Oficina virtual en el navegador", () => {
     const st = await state();
     expect(await modal.locator("[data-bottleneck]").getAttribute("data-bottleneck")).toBe(st.economics.bottleneck.constraint);
     await expect.poll(() => modal.getByText(st.economics.bottleneck.title).isVisible()).toBe(true);
-    for (const t of ["LTGP : CAC", "MRR", "Embudo frente a referencia", "Escalera de ofertas", "Upsells", "Referidos"]) {
+    for (const t of ["LTGP : CAC", "MRR", "Embudo frente a referencia", "Escalera de ofertas", "Upsells", "Referidos",
+      "Clientes y retención", "Por fuente", "Por sector", "Informes semanales", "Salud media", "Testimonios"]) {
       expect(await modal.getByText(t, { exact: true }).first().isVisible()).toBe(true);
     }
+    // Segmentos: una fila por fuente con datos
+    expect(await modal.getByTestId("segments").locator("tbody tr").count()).toBeGreaterThan(0);
     await page.keyboard.press("Escape");
     // Jarvis responde de negocio
     await page.getByRole("tab", { name: /Jarvis/ }).click();
@@ -248,6 +258,9 @@ describe("Oficina virtual en el navegador", () => {
     await input.fill("¿cuál es mi cuello de botella?");
     await input.press("Enter");
     await expect.poll(() => page.getByText(/cuello de botella/i).last().isVisible(), { timeout: 10_000 }).toBe(true);
+    await input.fill("¿qué fuente rinde más?");
+    await input.press("Enter");
+    await expect.poll(() => page.getByText(/lo que más rinde por cada contacto|Aún no hay datos suficientes por fuente/).last().isVisible(), { timeout: 10_000 }).toBe(true);
   });
 
   it("ningún error en consola durante toda la sesión", () => {

@@ -24,6 +24,8 @@ export const LeadIn = z.object({
   contact: z.string().max(120).optional(),
   website: z.string().max(300).optional(),
   employees: z.number().int().min(0).max(1_000_000).optional(),
+  /** true = vino por el lead magnet / formulario (ya pidió reunión): no se le hace outreach en frío. */
+  inbound: z.boolean().optional(),
 });
 
 export const IngestBody = z.object({
@@ -32,7 +34,8 @@ export const IngestBody = z.object({
 });
 
 export const ExternalEvent = z.object({
-  type: z.enum(["reply", "bounce", "spam", "unsubscribe", "call", "meeting"]),
+  type: z.enum(["reply", "bounce", "spam", "unsubscribe", "call", "meeting", "payment", "churn"]),
+  amount: z.number().min(0).max(1_000_000).optional(),
   showed: z.boolean().optional(),
   leadId: z.string().optional(),
   email: z.string().email().optional(),

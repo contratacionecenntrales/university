@@ -18,6 +18,14 @@ const Patch = z.object({
   directorEveryTicks: z.number().int().min(1).max(1000).optional(),
   maxActiveLeads: z.number().int().min(100).max(1_000_000).optional(),
   simTicksPerDay: z.number().int().min(10).max(100000).optional(),
+  growth: z.object({
+    leadMagnet: z.boolean().optional(),
+    inboundPerDay: z.number().int().min(0).max(500).optional(),
+    depositEur: z.number().min(0).max(10000).optional(),
+    annualOffer: z.boolean().optional(),
+    testimonials: z.boolean().optional(),
+    offerTesting: z.boolean().optional(),
+  }).optional(),
   economics: z.object({
     usdToEur: z.number().min(0.01).max(10).optional(),
     fixedCostPerDayEur: z.number().min(0).max(100000).optional(),

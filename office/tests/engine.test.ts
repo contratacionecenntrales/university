@@ -80,6 +80,8 @@ describe("Entregabilidad + Autonomy Engine", () => {
       d.sources.push({ id: "lista-comprada-2019", name: "Lista comprada 2019", active: true, quality: 0.05, leads: 0, sent: 0, bounces: 0, openedTick: 0 });
       // Sin Investigador: que no abra otras fuentes (algunas también malas) y el escenario sea determinista
       d.agents.find((a) => a.id === "researcher")!.pausedBy = "human";
+      // Sin auditoría del Director: a veces desactiva la fuente antes (con 25 envíos) y el canal se frena solo; aquí se prueba Entregabilidad
+      d.policy.directorEveryTicks = 100_000;
     });
     await e.runTicks(200);
     const d = await read(e);

@@ -80,8 +80,18 @@ const FUNNEL_STEPS = new Set(["qualified", "contacted", "replied", "meeting", "w
 export function countFunnel(d: OfficeData, lead: Lead, step: FunnelStep): void {
   const key = `f_${step}`;
   if (lead.metadata[key]) return;
+  // Embudo monótono: responder implica contacto y una reunión implica respuesta (p. ej. por teléfono o entrantes)
+  if (step === "replied") countFunnel(d, lead, "contacted");
+  if (step === "meeting") countFunnel(d, lead, "replied");
   lead.metadata[key] = true;
   d.counters.funnel[step] = (d.counters.funnel[step] ?? 0) + 1;
+  if (step === "contacted" || step === "replied" || step === "meeting") {
+    for (const [kind, k] of [["bySource", lead.source], ["bySector", lead.sector]] as const) {
+      const map = d.counters[kind];
+      map[k] ??= { contacted: 0, replied: 0, meeting: 0, won: 0, revenue: 0 };
+      map[k]![step] += 1;
+    }
+  }
 }
 
 export function moveLead(ctx: TickCtx, lead: Lead, stage: Lead["stage"], agentId: string, detail?: string): void {
