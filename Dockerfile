@@ -5,6 +5,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY agency ./agency
 COPY config ./config
+COPY modules ./modules
 RUN useradd -m app && mkdir -p /app/data && chown -R app /app
 USER app
 EXPOSE 8000

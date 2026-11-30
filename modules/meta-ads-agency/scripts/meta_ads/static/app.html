@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="__CSRF_TOKEN__">
+<title>Meta Ads Command Center</title>
+<style>
+:root{color-scheme:light;--bg:#f6f6f4;--surface:#fff;--surface2:#fafaf8;--border:#e3e3df;--text:#191919;--text2:#666;
+--accent:#257de0;--accent-ink:#fff;--good:#0a7d1d;--good-bg:#e5f4e7;--bad:#c22f30;--bad-bg:#fbe9e9;--warn:#8a5a00;--warn-bg:#fff4d6;
+--info-bg:#eaf2fd;--focus:#257de0}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#111;--surface:#191919;--surface2:#1f1f1f;
+--border:#2c2c2c;--text:#efefef;--text2:#9c9c9c;--accent:#338ced;--good:#3fc256;--good-bg:#11301a;--bad:#eb6263;--bad-bg:#3a1717;
+--warn:#f2c25b;--warn-bg:#352a0e;--info-bg:#132438}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#111;--surface:#191919;--surface2:#1f1f1f;--border:#2c2c2c;--text:#efefef;--text2:#9c9c9c;
+--accent:#338ced;--good:#3fc256;--good-bg:#11301a;--bad:#eb6263;--bad-bg:#3a1717;--warn:#f2c25b;--warn-bg:#352a0e;--info-bg:#132438}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--surface);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:5}
+.bar{max-width:1180px;margin:0 auto;padding:10px 16px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.brand{font-weight:700;font-size:15px;margin-right:auto}
+.brand small{display:block;font-weight:400;color:var(--text2);font-size:11px}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav button{font:inherit;border:0;background:transparent;color:var(--text2);padding:7px 12px;border-radius:8px;cursor:pointer}
+nav button[aria-selected="true"]{background:var(--bg);color:var(--text);font-weight:600}
+main{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:0 0 12px}
+p.lead{color:var(--text2);margin:0 0 18px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+label{display:block;font-size:12px;color:var(--text2);margin:0 0 4px}
+.field{margin-bottom:12px}
+input,select,textarea{font:inherit;color:var(--text);background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;width:100%}
+input[type=checkbox]{width:auto}
+textarea{font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-height:380px;resize:vertical;tab-size:2}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.btn{font:inherit;font-weight:600;border:1px solid var(--border);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:8px;cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.danger{border-color:var(--bad);color:var(--bad)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--border);color:var(--text2)}
+.pill.ok{color:var(--good);background:var(--good-bg);border-color:transparent}
+.pill.ko{color:var(--bad);background:var(--bad-bg);border-color:transparent}
+.pill.warn{color:var(--warn);background:var(--warn-bg);border-color:transparent}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0}
+.kpi{background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:10px}
+.kpi .k{font-size:12px;color:var(--text2)}.kpi .v{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
+.msg{border-radius:8px;padding:9px 12px;margin:8px 0;border-left:4px solid var(--border);background:var(--surface2)}
+.msg.error,.msg.critical{border-left-color:var(--bad);background:var(--bad-bg)}
+.msg.warning,.msg.serious{border-left-color:#f2a600;background:var(--warn-bg)}
+.msg.ok{border-left-color:var(--good);background:var(--good-bg)}
+.msg.info{border-left-color:var(--accent);background:var(--info-bg)}
+ul.list{margin:6px 0 0;padding-left:18px}ul.list li{margin:3px 0}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--border);vertical-align:top}
+th{font-size:12px;color:var(--text2);font-weight:600}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.tablewrap{overflow-x:auto}
+iframe{width:100%;height:78vh;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.muted{color:var(--text2)}.hidden{display:none!important}
+.drop{border:1.5px dashed var(--border);border-radius:10px;padding:10px}
+.confirm{border:2px solid var(--bad);border-radius:12px;padding:14px;margin-top:12px;background:var(--bad-bg)}
+pre.summary{white-space:pre-wrap;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;margin:0;max-height:520px;overflow:auto}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chips label{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--border);border-radius:999px;padding:4px 10px;color:var(--text);font-size:13px;margin:0;cursor:pointer}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--surface);padding:10px 16px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;z-index:20}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:s .7s linear infinite;vertical-align:-2px}
+@keyframes s{to{transform:rotate(360deg)}}
+@media (max-width:640px){header{position:static}.bar{gap:8px}nav button{padding:6px 9px}}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand">Meta Ads Command Center<small>Human-in-the-loop · todo se crea en PAUSED</small></div>
+  <nav role="tablist">
+    <button role="tab" data-view="panel" aria-selected="true">Panel</button>
+    <button role="tab" data-view="advanced" aria-selected="false">Métricas avanzadas</button>
+    <button role="tab" data-view="planner" aria-selected="false">Planificador</button>
+    <button role="tab" data-view="campaign" aria-selected="false">Validar y crear</button>
+    <button role="tab" data-view="settings" aria-selected="false">Configuración</button>
+  </nav>
+  <span id="statusPills" class="row"></span>
+</div></header>
+
+<main>
+<!-- ============================ PANEL ============================ -->
+<section id="view-panel">
+  <h1>Panel de rendimiento</h1>
+  <p class="lead">Genera el dashboard con datos reales: desde Meta (si hay token), desde archivos exportados (JSON del MCP/API o CSV de Ads Manager) o prueba con datos de ejemplo.</p>
+  <div class="grid2">
+    <div class="card">
+      <h2>Desde archivos</h2>
+      <div class="field drop"><label for="fCur">Periodo actual * (JSON o CSV)</label><input type="file" id="fCur" accept=".json,.csv,.tsv,.txt"></div>
+      <div class="field drop"><label for="fPrev">Periodo anterior (opcional, para comparar)</label><input type="file" id="fPrev" accept=".json,.csv,.tsv,.txt"></div>
+      <div class="field drop"><label for="fDaily">Serie diaria de cuenta (opcional)</label><input type="file" id="fDaily" accept=".json,.csv,.tsv,.txt"></div>
+      <div class="field drop"><label for="fBreak">Desgloses: plataforma/ubicación, edad/sexo (opcional, métricas avanzadas)</label><input type="file" id="fBreak" accept=".json,.csv,.tsv,.txt"></div>
+      <div class="row"><button class="btn primary" id="btnReport">Generar informe</button><button class="btn" id="btnDemo">Probar con datos de ejemplo</button></div>
+    </div>
+    <div class="card">
+      <h2>Desde Meta (Marketing API)</h2>
+      <p class="muted" id="fetchHint">Requiere META_ACCESS_TOKEN en .env (solo lectura, ads_read).</p>
+      <div class="field"><label for="fAcc">Cuenta publicitaria</label><input id="fAcc" placeholder="act_1234567890"></div>
+      <div class="field"><label for="fLast">Últimos días completos</label><select id="fLast"><option>7</option><option>14</option><option>28</option></select></div>
+      <button class="btn primary" id="btnFetch">Descargar y analizar</button>
+      <p class="muted" style="margin-top:10px">Con el MCP oficial en Claude Code usa <code>/command-center</code>: el analista guarda los datos en <code>data/raw/</code> y puedes subirlos aquí.</p>
+    </div>
+  </div>
+  <div id="reportResult"></div>
+  <div class="card"><h2>Informes generados</h2><div id="reportsList" class="tablewrap muted">Cargando…</div></div>
+</section>
+
+<!-- ============================ ADVANCED ============================ -->
+<section id="view-advanced" class="hidden">
+  <h1>Métricas avanzadas</h1>
+  <p class="lead">Rentabilidad real (POAS), embudo con benchmarks, proyección del mes, rendimiento por ángulo/formato/hook, confianza estadística, elasticidad del escalado, retención de video, concentración y desgloses.</p>
+  <div class="card row" style="justify-content:space-between">
+    <div class="field" style="flex:1;min-width:240px;margin:0"><label for="advSelect">Informe</label><select id="advSelect"><option value="">Cargando…</option></select></div>
+    <a class="btn" id="advOpen" href="#" target="_blank" rel="noopener">Abrir informe completo ↗</a>
+  </div>
+  <div id="advHighlights"></div>
+  <iframe id="advFrame" title="Métricas avanzadas" class="hidden" style="height:85vh"></iframe>
+</section>
+
+<!-- ============================ PLANNER ============================ -->
+<section id="view-planner" class="hidden">
+  <h1>Planificador estratégico</h1>
+  <p class="lead">De la unidad económica a la arquitectura de campaña y un spec en PAUSED. Los copies quedan como PENDIENTE para el agente creativo.</p>
+  <form id="planForm" class="card" novalidate>
+    <div class="grid2">
+      <div>
+        <div class="field"><label for="pType">Tipo de negocio</label><select id="pType" name="business_type"><option value="sales">Ventas (ecommerce)</option><option value="leads">Leads / citas</option></select></div>
+        <div class="field"><label for="pProduct">Producto / servicio *</label><input id="pProduct" name="product" required placeholder="Soporte lumbar ergonómico"></div>
+        <div class="field"><label for="pLink">URL de destino *</label><input id="pLink" name="link" type="url" required placeholder="https://tutienda.com/producto"></div>
+        <div class="row"><div class="field" style="flex:1"><label for="pCountry">País (ISO)</label><input id="pCountry" name="country" value="ES" maxlength="2"></div>
+        <div class="field" style="flex:1"><label for="pCurrency">Moneda</label><input id="pCurrency" name="currency" value="EUR" maxlength="3"></div></div>
+        <div class="field"><label><input type="checkbox" id="pHistory" name="has_history"> La cuenta tiene histórico y anuncios ganadores</label></div>
+      </div>
+      <div>
+        <div class="row"><div class="field" style="flex:1"><label for="pAov">Ticket medio (AOV)</label><input id="pAov" name="aov" type="number" min="0" step="0.01" placeholder="60"></div>
+        <div class="field" style="flex:1"><label for="pMargin">Margen bruto %</label><input id="pMargin" name="gross_margin" type="number" min="0" max="100" step="0.1" placeholder="60"></div></div>
+        <div class="row"><div class="field" style="flex:1"><label for="pCpa">CPA objetivo (opcional)</label><input id="pCpa" name="target_cpa" type="number" min="0" step="0.01"></div>
+        <div class="field" style="flex:1"><label for="pRoas">ROAS objetivo (opcional)</label><input id="pRoas" name="target_roas" type="number" min="0" step="0.01"></div></div>
+        <div class="field"><label for="pBudget">Presupuesto diario aprobado *</label><input id="pBudget" name="daily_budget" type="number" min="1" step="0.01" required placeholder="120"></div>
+        <div class="field"><label>Conceptos / ángulos a testear</label><div class="chips" id="pConcepts"></div></div>
+      </div>
+    </div>
+    <button class="btn primary" type="submit">Calcular plan</button>
+  </form>
+  <div id="planResult"></div>
+</section>
+
+<!-- ============================ CAMPAIGN ============================ -->
+<section id="view-campaign" class="hidden">
+  <h1>Validar y crear campaña (en PAUSA)</h1>
+  <p class="lead">Pega o edita el campaign spec. Flujo: Validar → Resumen → Dry-run → Crear en PAUSA (requiere token y frase de confirmación). Nada se activa.</p>
+  <div class="grid2">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Spec JSON</h2>
+        <div class="row"><button class="btn" id="btnExample">Cargar ejemplo</button><button class="btn" id="btnFormat">Formatear</button><button class="btn" id="btnDownload">Descargar</button></div></div>
+      <textarea id="specText" spellcheck="false" aria-label="Campaign spec JSON"></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="btnValidate">Validar</button><button class="btn" id="btnDry">Dry-run</button><button class="btn danger" id="btnCreate">Crear en PAUSA…</button></div>
+      <div id="confirmBox" class="confirm hidden">
+        <strong>Confirmación humana requerida</strong>
+        <p style="margin:6px 0">Se crearán en tu cuenta de Meta la campaña, los ad sets y los anuncios del spec, <b>todos en PAUSED</b>. No se gastará nada hasta que alguien los active en Ads Manager.</p>
+        <label for="confirmInput">Escribe <b id="phrase">CREAR EN PAUSA</b> para continuar</label>
+        <input id="confirmInput" autocomplete="off">
+        <div class="row" style="margin-top:8px"><button class="btn danger" id="btnConfirm" disabled>Crear ahora en PAUSED</button><button class="btn" id="btnCancel">Cancelar</button></div>
+      </div>
+    </div>
+    <div>
+      <div class="card"><h2>Resumen para aprobación</h2><pre class="summary" id="specSummary">Valida un spec para ver el resumen.</pre></div>
+      <div id="validationResult"></div>
+      <div id="createResult"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ SETTINGS ============================ -->
+<section id="view-settings" class="hidden">
+  <h1>Configuración</h1>
+  <p class="lead">Estado del sistema y configuración de la cuenta (<code>config/account.json</code>). El token nunca se muestra ni se guarda aquí: va en <code>.env</code>.</p>
+  <div class="grid2">
+    <div class="card"><h2>Estado</h2><div id="statusDetail" class="muted">Cargando…</div></div>
+    <div class="card"><h2>Cuenta</h2><p class="muted" id="accHint"></p><textarea id="accText" spellcheck="false" style="min-height:300px" aria-label="account.json"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn primary" id="btnSaveAcc">Guardar</button></div></div>
+  </div>
+</section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+const CSRF = document.querySelector('meta[name="csrf-token"]').content;
+const $ = (s, el = document) => el.querySelector(s);
+const ANGLES = ["DOLOR","DESEO","PRUEBA_SOCIAL","OBJECION","MECANISMO","URGENCIA_OFERTA"];
+let STATUS = null;
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const nf = (v, d = 2) => v == null || isNaN(v) ? "—" : Number(v).toLocaleString("es-ES", {minimumFractionDigits: d, maximumFractionDigits: d});
+const money = (v, cur) => v == null ? "—" : `${nf(v)} ${esc(cur || "")}`.trim();
+
+function toast(msg, ms = 3200) { const t = $("#toast"); t.textContent = msg; t.style.opacity = 1; clearTimeout(t._h); t._h = setTimeout(() => t.style.opacity = 0, ms); }
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": CSRF}, body: JSON.stringify(body)};
+  let res;
+  try { res = await fetch(path, opt); } catch (e) { throw new Error("No hay conexión con el servidor local"); }
+  let data; try { data = await res.json(); } catch { data = {error: `Respuesta no válida (${res.status})`}; }
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+}
+
+async function busy(btn, fn) {
+  const label = btn.innerHTML; btn.disabled = true; btn.innerHTML = `<span class="spin"></span> ${label}`;
+  try { return await fn(); } catch (e) { toast(e.message, 6000); return undefined; } finally { btn.disabled = false; btn.innerHTML = label; }
+}
+
+/* ---------------- navegación ---------------- */
+function show(view) {
+  document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-selected", b.dataset.view === view));
+  document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== "view-" + view));
+  try { localStorage.setItem("mcc_view", view); } catch {}
+  window.scrollTo(0, 0);
+  if (view === "settings") loadSettings();
+  if (view === "advanced") loadAdvancedList();
+}
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => show(b.dataset.view)));
+
+/* ---------------- estado ---------------- */
+async function loadStatus() {
+  STATUS = await api("/api/status");
+  const p = [];
+  p.push(STATUS.token_configured ? '<span class="pill ok">✓ Token API</span>' : '<span class="pill warn">Sin token API</span>');
+  p.push(STATUS.account_configured ? `<span class="pill ok">✓ ${esc(STATUS.account.account_name || STATUS.account.ad_account_id)}</span>` : '<span class="pill warn">Cuenta sin configurar</span>');
+  if (!STATUS.rules_ok) p.push('<span class="pill ko">Reglas no válidas</span>');
+  $("#statusPills").innerHTML = p.join("");
+  $("#btnFetch").disabled = !STATUS.token_configured;
+  $("#fetchHint").textContent = STATUS.token_configured ? `Token detectado · Graph API ${STATUS.api_version}` : "Requiere META_ACCESS_TOKEN en .env (solo lectura, ads_read).";
+  if (STATUS.account.ad_account_id && !$("#fAcc").value) $("#fAcc").value = STATUS.account.ad_account_id;
+  $("#phrase").textContent = STATUS.confirm_phrase;
+}
+
+/* ---------------- panel ---------------- */
+const readFile = f => new Promise((ok, ko) => { if (!f) return ok(null); const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ko(new Error("No se pudo leer " + f.name)); r.readAsText(f); });
+
+function renderReport(res) {
+  const s = res.summary, k = s.kpis, cur = s.currency;
+  const dec = Object.entries(s.decisions).map(([d, n]) => `<span class="pill">${esc(d)}: ${n}</span>`).join(" ");
+  const alerts = s.alerts.map(a => `<div class="msg ${esc(a.level)}">${esc(a.text)}</div>`).join("") || '<div class="msg ok">Sin alertas.</div>';
+  $("#reportResult").innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Resultado · ${esc(s.period.since)} → ${esc(s.period.until)}</h2>
+    <a class="btn primary" href="${esc(res.url)}" target="_blank" rel="noopener">Abrir dashboard ↗</a></div>
+    <div class="kpis"><div class="kpi"><div class="k">Inversión</div><div class="v">${money(k.spend.value, cur)}</div></div>
+    <div class="kpi"><div class="k">Conversiones</div><div class="v">${nf(k.conversions.value, 0)}</div></div>
+    <div class="kpi"><div class="k">CPA</div><div class="v">${money(k.cpa.value, cur)}</div></div>
+    <div class="kpi"><div class="k">ROAS</div><div class="v">${k.roas.value == null ? "—" : nf(k.roas.value) + "×"}</div></div></div>
+    <div class="row" style="margin-bottom:6px">${dec}</div>${alerts}
+    <iframe src="${esc(res.url)}" title="Dashboard" loading="lazy" style="margin-top:12px"></iframe></div>`;
+  loadReports();
+}
+
+$("#btnReport").addEventListener("click", e => busy(e.currentTarget, async () => {
+  const [current, previous, daily, breakdown] = await Promise.all(["#fCur", "#fPrev", "#fDaily", "#fBreak"].map(s => readFile($(s).files[0])));
+  if (!current) throw new Error("Selecciona al menos el archivo del periodo actual");
+  renderReport(await api("/api/report", {current, previous, daily, breakdown}));
+  toast("Informe generado");
+}));
+$("#btnDemo").addEventListener("click", e => busy(e.currentTarget, async () => {
+  const s = await api("/api/sample");
+  renderReport(await api("/api/report", {current: s.current, previous: s.previous, daily: s.daily, breakdown: s.breakdown, account: s.account, tag: "demo"}));
+  toast("Informe de ejemplo generado (datos ficticios)");
+}));
+$("#btnFetch").addEventListener("click", e => busy(e.currentTarget, async () => {
+  renderReport(await api("/api/fetch", {account_id: $("#fAcc").value.trim(), last: Number($("#fLast").value)}));
+  toast("Datos descargados de Meta y analizados");
+}));
+
+async function loadReports() {
+  const {reports} = await api("/api/reports");
+  if (!reports.length) { $("#reportsList").innerHTML = "Aún no hay informes."; return; }
+  $("#reportsList").innerHTML = `<table><thead><tr><th>Fecha</th><th>Cuenta</th><th>Periodo</th><th class="n">Inversión</th><th class="n">CPA</th><th class="n">ROAS</th><th>Decisiones</th><th></th></tr></thead><tbody>${
+    reports.map(r => `<tr><td>${esc((r.created || "").replace("T", " "))}</td><td>${esc(r.account || "—")}</td>
+    <td>${r.period ? esc(r.period.since + " → " + r.period.until) : "—"}</td><td class="n">${money(r.spend, r.currency)}</td>
+    <td class="n">${money(r.cpa, r.currency)}</td><td class="n">${r.roas == null ? "—" : nf(r.roas) + "×"}</td>
+    <td>${r.decisions ? Object.entries(r.decisions).map(([d, n]) => esc(d) + " " + n).join(" · ") : ""}</td>
+    <td><a href="${esc(r.url)}" target="_blank" rel="noopener">Abrir</a>${r.md_url ? ` · <a href="${esc(r.md_url)}" target="_blank" rel="noopener">MD</a>` : ""}</td></tr>`).join("")}</tbody></table>`;
+  $("#reportsList").classList.remove("muted");
+}
+
+/* ---------------- métricas avanzadas ---------------- */
+async function loadAdvancedList() {
+  const {reports} = await api("/api/reports");
+  const sel = $("#advSelect"); const prev = sel.value;
+  if (!reports.length) {
+    sel.innerHTML = '<option value="">Sin informes: genera uno en el Panel</option>';
+    $("#advHighlights").innerHTML = '<div class="msg info">Genera un informe en la pestaña Panel (o prueba con datos de ejemplo) para ver las métricas avanzadas.</div>';
+    $("#advFrame").classList.add("hidden"); return;
+  }
+  sel.innerHTML = reports.map(r => `<option value="${esc(r.name)}">${esc((r.created || "").replace("T", " "))} · ${esc(r.account || "—")}${r.period ? " · " + esc(r.period.since + " → " + r.period.until) : ""}</option>`).join("");
+  if (prev && reports.some(r => r.name === prev)) sel.value = prev;
+  await loadAdvanced(sel.value);
+}
+$("#advSelect").addEventListener("change", e => loadAdvanced(e.target.value).catch(err => toast(err.message, 6000)));
+async function loadAdvanced(name) {
+  if (!name) return;
+  const a = await api("/api/analysis/" + encodeURIComponent(name));
+  const adv = a.advanced, cur = (a.account && a.account.currency) || "";
+  $("#advOpen").href = a.html_url;
+  if (!adv) {
+    $("#advHighlights").innerHTML = '<div class="msg warning">Este informe se generó con una versión anterior sin métricas avanzadas. Vuelve a generarlo.</div>';
+    $("#advFrame").classList.add("hidden"); return;
+  }
+  const eco = adv.economics || {}, pac = adv.pacing || {}, el = adv.elasticity || {}, f = adv.funnel || {};
+  const winners = ((adv.confidence || {}).rows || []).filter(r => r.verdict === "Significativamente mejor").map(r => r.name);
+  const losers = ((adv.confidence || {}).rows || []).filter(r => r.verdict === "Significativamente peor").map(r => r.name);
+  const card = (k, v, sub = "") => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="k">${sub}</div>` : ""}</div>`;
+  const msgs = [];
+  if (eco.profitable === false) msgs.push(`<div class="msg critical">La cuenta pierde dinero: contribución ${money(eco.contribution, cur)} (POAS ${nf(eco.poas)}).</div>`);
+  if (f.worst_step) msgs.push(`<div class="msg warning">Paso débil del embudo: <b>${esc(f.worst_step)}</b> (${nf(f.worst_gap_pct, 0)} % vs. benchmark).</div>`);
+  if (el.available) msgs.push(`<div class="msg info">Escalado: ${esc(el.interpretation)}</div>`);
+  if (winners.length) msgs.push(`<div class="msg ok">Ganador(es) con significancia estadística: ${winners.map(esc).join(", ")}.</div>`);
+  if (losers.length) msgs.push(`<div class="msg warning">Peores con significancia: ${losers.map(esc).join(", ")}.</div>`);
+  if (!eco.gross_margin) msgs.push('<div class="msg info">Añade <code>gross_margin</code> en Configuración para ver beneficio y POAS.</div>');
+  $("#advHighlights").innerHTML = `<div class="card"><h2>Lo más importante · ${esc(a.period.since)} → ${esc(a.period.until)}</h2><div class="kpis">
+    ${card("POAS", eco.poas == null ? "—" : nf(eco.poas) + "×", eco.poas == null ? "" : (eco.poas >= 1 ? "rentable" : "en pérdidas"))}
+    ${card("Contribución", money(eco.contribution, cur), "tras inversión")}
+    ${card("ROAS equilibrio", eco.breakeven_roas == null ? "—" : nf(eco.breakeven_roas) + "×", "ROAS actual " + (eco.roas == null ? "—" : nf(eco.roas) + "×"))}
+    ${card("Proyección mes", money(pac.month_spend, cur), pac.month_conversions == null ? "" : nf(pac.month_conversions, 0) + " conversiones")}
+    ${card("Sobrecoste vs. CPA obj.", money(eco.excess_cost_over_target, cur))}
+    ${card("+10 % gasto →", el.available ? `${nf(el.cpa_change_per_10pct_spend_pct, 1)} % CPA` : "—", el.available ? "elasticidad " + nf(el.elasticity) : `${el.days || 0} días`)}
+  </div>${msgs.join("")}</div>`;
+  const fr = $("#advFrame"); fr.classList.remove("hidden");
+  // Desplaza solo dentro del iframe (un #ancla desplazaría también la página y ocultaría el resumen)
+  fr.onload = () => { try { const el = fr.contentDocument.getElementById("advanced"); if (el) fr.contentWindow.scrollTo(0, el.offsetTop - 8); } catch {} };
+  fr.src = a.html_url;
+}
+
+/* ---------------- planner ---------------- */
+$("#pConcepts").innerHTML = ANGLES.map((a, i) => `<label><input type="checkbox" value="${a}" ${i < 3 ? "checked" : ""}> ${a.replace("_", " ").toLowerCase()}</label>`).join("");
+$("#planForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const btn = e.submitter || $("#planForm button[type=submit]");
+  busy(btn, async () => {
+    const f = new FormData($("#planForm")); const brief = {};
+    for (const [k, v] of f.entries()) if (v !== "") brief[k] = v;
+    for (const k of ["aov", "gross_margin", "target_cpa", "target_roas", "daily_budget"]) if (brief[k] != null) brief[k] = Number(brief[k]);
+    brief.has_history = $("#pHistory").checked;
+    brief.concepts = [...document.querySelectorAll("#pConcepts input:checked")].map(i => i.value);
+    if (!brief.product || !brief.daily_budget) throw new Error("Producto y presupuesto diario son obligatorios");
+    if (!/^https:\/\//.test(brief.link || "")) throw new Error("La URL de destino debe empezar por https://");
+    renderPlan(await api("/api/plan", {brief}), brief.currency);
+  });
+});
+let PLAN = null;
+function renderPlan(p, cur) {
+  PLAN = p; const e = p.economics;
+  const camps = p.campaigns.map((c, i) => `<tr><td>${i + 1}</td><td>${esc(c.stage)}</td><td>${c.budget_type === "CAMPAIGN" ? "Campaña (CBO)" : "Ad set (ABO)"}</td>
+    <td class="n">${money(c.daily_budget, cur)}</td><td>${c.adsets.map(a => `${esc(a.concept)}${a.daily_budget ? " · " + money(a.daily_budget, cur) : ""} · ${a.ads} anuncios`).join("<br>")}</td>
+    <td><button class="btn" data-spec="${i}">Abrir spec</button></td></tr>`).join("");
+  $("#planResult").innerHTML = `<div class="card"><h2>Plan: ${esc(p.mode)}</h2>
+   <div class="kpis"><div class="kpi"><div class="k">CPA máx. rentable</div><div class="v">${money(e.cpa_max, cur)}</div></div>
+   <div class="kpi"><div class="k">CPA objetivo</div><div class="v">${money(e.target_cpa, cur)}</div></div>
+   <div class="kpi"><div class="k">ROAS equilibrio</div><div class="v">${e.breakeven_roas == null ? "—" : nf(e.breakeven_roas) + "×"}</div></div>
+   <div class="kpi"><div class="k">ROAS objetivo</div><div class="v">${e.target_roas == null ? "—" : nf(e.target_roas) + "×"}</div></div>
+   <div class="kpi"><div class="k">Evento</div><div class="v">${esc(e.optimization_event)}</div></div>
+   <div class="kpi"><div class="k">Eventos/semana est.</div><div class="v">${nf(e.expected_weekly_events, 0)}</div></div>
+   <div class="kpi"><div class="k">Mensual est.</div><div class="v">${money(e.monthly_budget_estimate, cur)}</div></div></div>
+   ${p.warnings.map(w => `<div class="msg warning">${esc(w)}</div>`).join("")}
+   <div class="tablewrap"><table><thead><tr><th>#</th><th>Etapa</th><th>Presupuesto en</th><th class="n">Diario</th><th>Ad sets</th><th></th></tr></thead><tbody>${camps}</tbody></table></div>
+   <p class="muted">Siguientes pasos: ${p.next_steps.map(esc).join(" · ")}</p></div>`;
+  $("#planResult").querySelectorAll("[data-spec]").forEach(b => b.addEventListener("click", () => {
+    $("#specText").value = JSON.stringify(PLAN.specs[Number(b.dataset.spec)], null, 2); saveDraft(); show("campaign"); toast("Spec cargado en el editor");
+  }));
+}
+
+/* ---------------- campaign ---------------- */
+function saveDraft() { try { localStorage.setItem("mcc_spec", $("#specText").value); } catch {} }
+$("#specText").addEventListener("input", saveDraft);
+function parseSpec() {
+  try { return JSON.parse($("#specText").value); }
+  catch (e) { throw new Error("El spec no es JSON válido: " + e.message); }
+}
+$("#btnExample").addEventListener("click", e => busy(e.currentTarget, async () => {
+  const s = await api("/api/sample"); $("#specText").value = JSON.stringify(s.spec, null, 2); saveDraft(); toast("Ejemplo cargado");
+}));
+$("#btnFormat").addEventListener("click", () => { try { $("#specText").value = JSON.stringify(parseSpec(), null, 2); saveDraft(); } catch (e) { toast(e.message, 6000); } });
+$("#btnDownload").addEventListener("click", () => {
+  try { const s = parseSpec(); const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(s, null, 2)], {type: "application/json"}));
+    a.download = ((s.campaign && s.campaign.name) || "campaign_spec") + ".json"; a.click(); URL.revokeObjectURL(a.href);
+  } catch (e) { toast(e.message, 6000); }
+});
+
+function specSummary(s) {
+  const cur = (s.meta && s.meta.currency) || "";
+  const c = s.campaign || {}; const adsets = s.adsets || []; const ads = s.ads || []; const cr = {}; (s.creatives || []).forEach(x => cr[x.key] = x);
+  const daily = (Number(c.daily_budget) || 0) + adsets.reduce((t, a) => t + (Number(a.daily_budget) || 0), 0);
+  const L = [];
+  L.push(`CAMPAÑA (${c.status || "?"}): ${c.name || "—"}`);
+  L.push(`  Objetivo ${c.objective || "—"} · Puja ${c.bid_strategy || "por defecto"} · Presupuesto en ${c.daily_budget ? "campaña (CBO)" : "ad sets (ABO)"}`);
+  L.push(`  Presupuesto: ${nf(daily)} ${cur}/día (≈ ${nf(daily * 30.4)} ${cur}/mes) · Aprobado: ${nf(s.meta && s.meta.approved_budget_daily)} ${cur}/día`);
+  if ((c.special_ad_categories || []).length) L.push(`  Categoría especial: ${c.special_ad_categories.join(", ")}`);
+  adsets.forEach(a => {
+    const t = a.targeting || {}; const geo = (t.geo_locations && (t.geo_locations.countries || []).join(",")) || "—";
+    L.push(`\nAD SET (${a.status || "?"}): ${a.name}`);
+    L.push(`  ${a.daily_budget ? nf(a.daily_budget) + " " + cur + "/día · " : ""}Optimiza ${a.optimization_goal || "—"} → ${(a.promoted_object && a.promoted_object.custom_event_type) || "—"}`);
+    L.push(`  Segmentación: ${geo} · edad ${t.age_min || 18}-${t.age_max || "65+"} · ${t.targeting_automation && t.targeting_automation.advantage_audience ? "Advantage+ audience" : "manual"}`);
+    ads.filter(ad => ad.adset_key === a.key).forEach(ad => { const x = cr[ad.creative_key] || {};
+      L.push(`   • ANUNCIO (${ad.status || "?"}) ${ad.name} — ${x.angle || "?"} · ${x.format || "?"} · CTA ${x.cta || "?"}`);
+      L.push(`     Hook: ${x.hook || "—"}`); L.push(`     Headline: ${x.headline || "—"} · URL: ${x.link || "—"}`);
+    });
+  });
+  return L.join("\n");
+}
+function renderValidation(v) {
+  const cls = v.verdict === "BLOQUEADO" ? "error" : v.verdict === "APROBADO" ? "ok" : "warning";
+  const list = (t, items, c) => items.length ? `<div class="msg ${c}"><b>${t} (${items.length})</b><ul class="list">${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>` : "";
+  $("#validationResult").innerHTML = `<div class="card"><h2>Auditoría</h2><div class="msg ${cls}"><b>VEREDICTO: ${esc(v.verdict)}</b> · Todos en PAUSED: ${v.all_paused ? "SÍ" : "NO"}</div>
+    ${list("Errores bloqueantes", v.errors, "error")}${list("Advertencias", v.warnings, "warning")}${list("Riesgos de política", v.policy_risks, "warning")}</div>`;
+  return v;
+}
+async function validate() {
+  const spec = parseSpec(); $("#specSummary").textContent = specSummary(spec);
+  return renderValidation(await api("/api/validate", {spec}));
+}
+$("#btnValidate").addEventListener("click", e => busy(e.currentTarget, validate));
+function renderCreate(r) {
+  const ok = !r.error && !(r.verification || []).some(v => !v.ok);
+  const reqs = r.requests ? `<details><summary>${r.requests.length} peticiones que se enviarían</summary><pre class="summary">${esc(JSON.stringify(r.requests, null, 2))}</pre></details>` : "";
+  const objs = (r.created_objects || []).map(o => `<li>${esc(o.kind)} · ${esc(o.id)} · ${esc(o.name)}</li>`).join("");
+  $("#createResult").innerHTML = `<div class="card"><h2>${r.mode === "EXECUTE" ? "Creación en Meta" : "Dry-run (no se envió nada)"}</h2>
+    <div class="msg ${r.error ? "error" : ok ? "ok" : "warning"}">${r.error ? esc(r.error) : r.mode === "EXECUTE" ? "Creado. Todo en PAUSED." : "Simulación correcta."}</div>
+    ${r.creatives_without_asset && r.creatives_without_asset.length ? `<div class="msg warning">Creatividades sin asset (no se crean sus anuncios): ${esc(r.creatives_without_asset.join(", "))}</div>` : ""}
+    ${objs ? `<b>Objetos creados</b><ul class="list">${objs}</ul>` : ""}
+    ${(r.verification || []).length ? `<b>Verificación de estado</b><ul class="list">${r.verification.map(v => `<li>${v.ok ? "✓" : "✗"} ${esc(v.kind)} ${esc(v.id)}: ${esc(v.status || v.error)}</li>`).join("")}</ul>` : ""}
+    ${reqs}<p class="muted"><a href="${esc(r.log_url)}" target="_blank" rel="noopener">Registro completo</a></p></div>`;
+}
+$("#btnDry").addEventListener("click", e => busy(e.currentTarget, async () => {
+  const v = await validate(); if (v.errors.length) throw new Error("Corrige los errores bloqueantes antes del dry-run");
+  renderCreate(await api("/api/create", {spec: parseSpec(), execute: false}));
+}));
+$("#btnCreate").addEventListener("click", e => busy(e.currentTarget, async () => {
+  if (!STATUS || !STATUS.token_configured) throw new Error("Configura META_ACCESS_TOKEN en .env para crear en Meta (ads_management)");
+  const v = await validate(); if (v.errors.length) throw new Error("La auditoría bloquea la creación: corrige los errores");
+  $("#confirmBox").classList.remove("hidden"); $("#confirmInput").value = ""; $("#btnConfirm").disabled = true; $("#confirmInput").focus();
+}));
+$("#confirmInput").addEventListener("input", () => { $("#btnConfirm").disabled = $("#confirmInput").value !== STATUS.confirm_phrase; });
+$("#btnCancel").addEventListener("click", () => $("#confirmBox").classList.add("hidden"));
+$("#btnConfirm").addEventListener("click", e => busy(e.currentTarget, async () => {
+  const r = await api("/api/create", {spec: parseSpec(), execute: true, confirm: $("#confirmInput").value});
+  $("#confirmBox").classList.add("hidden"); renderCreate(r); toast(r.error ? "Error durante la creación" : "Creado en PAUSED");
+}));
+
+/* ---------------- settings ---------------- */
+async function loadSettings() {
+  const [st, acc] = await Promise.all([api("/api/status"), api("/api/account")]);
+  const row = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
+  $("#statusDetail").innerHTML = `<table>${row("Token Marketing API", st.token_configured ? '<span class="pill ok">configurado</span>' : '<span class="pill warn">no configurado (.env)</span>')}
+    ${row("Versión Graph API", esc(st.api_version))}${row("Cuenta", st.account_configured ? esc(st.account.ad_account_id || "") : (st.account_error ? `<span class="pill ko">${esc(st.account_error)}</span>` : "no configurada"))}
+    ${row("Reglas de decisión", st.rules_ok ? '<span class="pill ok">válidas</span>' : `<span class="pill ko">${esc(st.rules_error)}</span>`)}
+    ${row("Informes", st.reports)}${row("MCP oficial", "En Claude Code: <code>/mcp</code> → meta-ads → Authenticate")}</table>`;
+  $("#accHint").textContent = acc.exists ? "config/account.json" : "No existe config/account.json: se muestra la plantilla. Rellénala y guarda.";
+  $("#accText").value = JSON.stringify(acc.account, null, 2);
+}
+$("#btnSaveAcc").addEventListener("click", e => busy(e.currentTarget, async () => {
+  let acc; try { acc = JSON.parse($("#accText").value); } catch (err) { throw new Error("JSON no válido: " + err.message); }
+  await api("/api/account", {account: acc}); toast("Configuración guardada"); await loadStatus(); await loadSettings();
+}));
+
+/* ---------------- init ---------------- */
+(async () => {
+  try { const d = localStorage.getItem("mcc_spec"); if (d) $("#specText").value = d; } catch {}
+  let v = "panel"; try { v = localStorage.getItem("mcc_view") || "panel"; } catch {}
+  show(["panel", "advanced", "planner", "campaign", "settings"].includes(v) ? v : "panel");
+  try { await loadStatus(); await loadReports(); } catch (e) { toast(e.message, 6000); }
+})();
+</script>
+</body>
+</html>

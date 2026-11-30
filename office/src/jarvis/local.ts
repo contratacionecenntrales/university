@@ -16,7 +16,7 @@ const RISK_ES: Record<string, string> = { low: "bajo", medium: "medio", high: "a
 const STAGE_ES: Record<string, string> = { sourced: "captados", enriched: "enriquecidos", verified: "verificados", qualified: "cualificados",
   contacted: "contactados", replied: "respondieron", meeting: "con reunión", won: "ganados", lost: "perdidos", disqualified: "descartados", unsubscribed: "bajas" };
 
-const HELP = "Puedo, por ejemplo: «¿cómo vamos?», «¿cuánto facturamos?», «¿cuál es mi cuello de botella?», «¿qué fuente rinde más?», «clientes en riesgo», «informe semanal», «¿qué decisiones hay?», «aprueba las de bajo riesgo», «pausa el email», " +
+const HELP = "Puedo, por ejemplo: «¿cómo vamos?», «¿cuánto facturamos?», «¿cuál es mi cuello de botella?», «¿qué fuente rinde más?», «clientes en riesgo», «informe semanal», «¿cómo van los anuncios de Meta?», «¿qué decisiones hay?», «aprueba las de bajo riesgo», «pausa el email», " +
   "«reanuda el agente de voz», «¿qué hace el copywriter?», «lanza 50 ciclos», «activa el piloto automático», «busca clínicas en Madrid», " +
   "«¿cómo va el test A/B?», «recuerda: no contactar academias los viernes» o «sube la cuota diaria a 400» (te lo propongo para confirmar).";
 
@@ -57,6 +57,25 @@ export async function interpret(engine: Engine, raw: string, ctx: ToolContext): 
     if (r.propuesta) return `Incluye decisiones de riesgo medio, así que te las dejo propuestas para que las confirmes. Las de riesgo alto o crítico siempre las decides tú.`;
     if (!r.resueltas) return "No hay decisiones de riesgo bajo pendientes. " + (await pendingSummary(ctx));
     return `He resuelto ${r.resueltas} decisiones de riesgo bajo con la opción recomendada: ${r.titulos!.slice(0, 4).join("; ")}${r.titulos!.length > 4 ? "…" : ""}. ` + (await pendingSummary(ctx, true));
+  }
+
+  // Meta Ads (módulo de la agencia)
+  if (/(meta ads|facebook ads|instagram ads|\bfacebook\b|\binstagram\b|anuncios|campanas? (de|en) (meta|facebook|instagram)|publicidad (de|en) meta|\bads\b)/.test(t)) {
+    if (/(crea|lanza|monta|prepara|hazme|quiero) .*(campana|anuncio)/.test(t)) {
+      return "Para preparar una campaña de Meta Ads necesito: producto, URL de destino, presupuesto diario y valor medio de un cliente. " +
+        "La planifico, la audito y la dejo pendiente de tu aprobación; si la apruebas se crea EN PAUSA y la activas tú en Ads Manager.";
+    }
+    const m = await run<{ demo: boolean; cuenta: string; moneda: string | null; periodo: string; kpis: { gasto: number | null; conversiones: number | null; cpa: number | null; roas: number | null; cpaVsAnteriorPct: number | null };
+      decisiones: Record<string, number>; acciones: { anuncio: string; decision: string; motivo: string }[]; alertas: string[] }>("meta_ads_analizar", {}, ctx);
+    const cur = m.moneda ?? "€";
+    const n = (x: number | null, d = 0) => (x === null ? "—" : x.toLocaleString("es-ES", { maximumFractionDigits: d }));
+    const pick = (d: string) => m.acciones.filter((x) => x.decision === d).map((x) => x.anuncio);
+    const pausar = pick("PAUSAR"), escalar = pick("ESCALAR");
+    return `${m.demo ? "(Cuenta DEMO con datos ficticios: conecta el backend y tu cuenta para ver la real.) " : ""}` +
+      `Meta Ads, ${m.periodo}: ${n(m.kpis.gasto)} ${cur} invertidos, ${n(m.kpis.conversiones)} conversiones, CPA ${n(m.kpis.cpa, 2)} ${cur}` +
+      `${m.kpis.cpaVsAnteriorPct !== null ? ` (${m.kpis.cpaVsAnteriorPct > 0 ? "+" : ""}${n(m.kpis.cpaVsAnteriorPct, 0)}% frente al periodo anterior)` : ""} y ROAS ${n(m.kpis.roas, 2)}. ` +
+      `${pausar.length ? `Pausaría: ${pausar.join(", ")}. ` : ""}${escalar.length ? `Candidatos a escalar (lo apruebas tú): ${escalar.join(", ")}. ` : ""}` +
+      `${m.alertas[0] ? `Alerta principal: ${m.alertas[0]}.` : ""}`;
   }
 
   // negocio (modelo de dinero)

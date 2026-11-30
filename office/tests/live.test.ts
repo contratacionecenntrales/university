@@ -66,7 +66,7 @@ const read = (e: Engine) => e.store.read((d) => structuredClone(d) as OfficeData
 describe("modo real con webhooks", () => {
   it("todos los conectores salvo el LLM pasan a 'live'", () => {
     const st = Object.fromEntries(Object.values(buildConnectors()).map((c) => [c.status().id, c.status().mode]));
-    expect(st).toEqual({ llm: "mock", leads: "live", enrichment: "live", email: "live", whatsapp: "live", voice: "live", calendar: "live", crm: "live" });
+    expect(st).toEqual({ llm: "mock", leads: "live", enrichment: "live", email: "live", whatsapp: "live", voice: "live", calendar: "live", crm: "live", metaads: "mock" });
   });
 
   it("recorre el embudo con webhooks reales, valida datos externos y respeta los plazos reales", async () => {

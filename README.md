@@ -30,6 +30,44 @@ Instrucciones en [`office/README.md`](office/README.md).
 
 ![Oficina Next.js](docs/oficina-next.png)
 
+## Agencia de Meta Ads — `modules/meta-ads-agency/`
+
+Módulo de performance de Facebook e Instagram (solo librería estándar de Python, 143 pruebas propias),
+conectado al backend y a Jarvis:
+
+- **Analiza** la cuenta: KPIs frente al periodo anterior, qué anuncios **pausar, escalar o iterar** (con el
+  motivo), fatiga creativa, POAS y alertas.
+- **Laboratorio de oferta** (Ecuación de Valor y oferta Grand Slam de Hormozi) y **hooks**.
+- **Planifica** campañas de captación (economía, arquitectura y copies) y las **audita**.
+- **Pide crear** la campaña: si pasa la auditoría, queda en la **cola de aprobaciones** (agente «Meta Ads»
+  en el panel y en `/oficina`). Solo si una persona la aprueba se crea en Meta, **todo en PAUSA**, y se
+  verifica. Si falla sin crear nada, la aprobación sigue pendiente; si falta algo (ID de página o de
+  formulario, copies, creatividades), lo dice y guarda el borrador.
+- **Autopiloto diario** (n8n, 07:40): mide, pausa perdedores y crea en pausa nuevos hooks, solo si la
+  sección `autopilot` de la cuenta lo permite (apagada por defecto).
+- **No existe ninguna herramienta para activar campañas ni subir presupuestos**: eso se hace en Ads Manager.
+
+Sin `META_ACCESS_TOKEN` ni cuenta configurada funciona en **modo demo** con datos ficticios.
+
+| Endpoint (`X-API-Key`) | Qué hace |
+|---|---|
+| `GET /api/meta-ads/status` | Modo demo o real, cuenta y campañas pendientes de aprobar |
+| `POST /api/meta-ads/analyze` | Analiza filas de insights (MCP, API o CSV de Ads Manager) o descarga con el token |
+| `POST /api/meta-ads/offer` | Auditoría de oferta y hooks |
+| `POST /api/meta-ads/plan` · `/validate` | Plan de campaña · auditoría de un spec |
+| `POST /api/meta-ads/campaign-request` | Planifica, audita y encola la aprobación (no escribe en Meta) |
+| `POST /api/meta-ads/autopilot` | Ciclo diario (solo ejecuta lo que permita la cuenta; en demo nunca) |
+
+Para conectarlo de verdad:
+1. Copia `config/account.example.json` a `META_ADS_ACCOUNT` y rellena la cuenta (`act_…`), `page_id`, el píxel,
+   el `lead_gen_form_id` del formulario instantáneo, el KPI, los topes de presupuesto y la `offer` (con ella,
+   los copies se escriben solos).
+2. Define `META_ACCESS_TOKEN` (usuario del sistema con `ads_read`; `ads_management` solo para crear en pausa).
+
+En la oficina Next.js, Jarvis entiende «¿cómo van los anuncios de Meta?» y, con Claude, puede pedir una
+campaña. Documentación del módulo: [`modules/meta-ads-agency/README.md`](modules/meta-ads-agency/README.md) e
+[`INTEGRACION_JARVIS.md`](modules/meta-ads-agency/INTEGRACION_JARVIS.md).
+
 ## Oficina virtual del backend Python (`/oficina`)
 
 ![Oficina virtual](docs/oficina-virtual.png)
@@ -92,7 +130,7 @@ la base de datos y se refrescan cada 4 s.
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest                                   # 27 tests, sin llamadas reales
+pytest                                   # 182 pruebas (incluye las 143 del módulo de Meta Ads), sin llamadas reales
 
 # Demo sin coste (respuestas simuladas)
 LLM_ENABLED=false python -m agency.cli demo
@@ -148,7 +186,10 @@ agency/
   guardrails.py límites y bajas              prompts.py   prompts versionados + experimentos
   llm.py       Claude (salida estructurada, coste, fallback) + FakeLLM
   models.py    leads, mensajes, presupuestos, proyectos, facturas, aprobaciones, auditoría, memoria
+  meta_ads.py  puente con el módulo de Meta Ads (cola de aprobación, modo demo)
 config/        catalog.yaml (TUS PRECIOS) · policies.yaml (fase y límites)
+modules/
+  meta-ads-agency/  agencia de Meta Ads (motor, plantillas, agentes de Claude Code, 143 pruebas)
 n8n/           flujos importables
 tests/         flujo completo de cliente, políticas, tarifas, API, forma de la petición a Claude
 ```

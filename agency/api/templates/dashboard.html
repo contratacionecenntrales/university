@@ -58,7 +58,7 @@
         <td>{{ a.id }}</td>
         <td><span class="tag">{{ a.action }}</span><div class="muted">{{ a.entity_type }} {{ a.entity_id }}</div></td>
         <td>{{ a.reason }}</td>
-        <td class="muted">{% for k, v in a.payload.items() %}{% if k == "texto" %}<details><summary>Ver texto</summary><div style="white-space:pre-wrap">{{ v }}</div></details>{% else %}<div><b>{{ k }}</b>: {{ v }}</div>{% endif %}{% endfor %}</td>
+        <td class="muted">{% for k, v in public_payload(a).items() %}{% if k == "texto" %}<details><summary>Ver texto</summary><div style="white-space:pre-wrap">{{ v }}</div></details>{% else %}<div><b>{{ k }}</b>: {{ v }}</div>{% endif %}{% endfor %}</td>
         <td style="white-space:nowrap">
           <form method="post" action="/approvals/{{ a.id }}" style="display:inline"><button class="approve" name="decision" value="approve">Aprobar</button></form>
           <form method="post" action="/approvals/{{ a.id }}" style="display:inline"><button class="reject" name="decision" value="reject">Rechazar</button></form>

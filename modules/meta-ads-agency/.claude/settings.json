@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "enabledMcpjsonServers": [
+    "meta-ads"
+  ],
+  "permissions": {
+    "allow": [
+      "Bash(python3 scripts/command_center.py:*)",
+      "Bash(python3 scripts/validate_campaign_spec.py:*)",
+      "Bash(python3 scripts/fetch_insights.py:*)",
+      "Bash(python3 -m unittest:*)",
+      "Bash(python3 scripts/metaads.py doctor:*)",
+      "Bash(python3 scripts/metaads.py demo:*)",
+      "Bash(python3 scripts/metaads.py report:*)",
+      "Bash(python3 scripts/metaads.py fetch:*)",
+      "Bash(python3 scripts/metaads.py validate:*)",
+      "Bash(python3 scripts/metaads.py plan:*)",
+      "Bash(python3 scripts/metaads.py offer:*)"
+    ],
+    "ask": [
+      "Bash(python3 scripts/create_from_spec.py:*)",
+      "Bash(python3 scripts/metaads.py create:*)",
+      "Bash(python3 scripts/metaads.py autopilot:*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__meta-ads__.*|mcp__meta_ads__.*|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_meta_spend.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

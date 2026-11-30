@@ -1,0 +1,48 @@
+{
+  "_doc": "Umbrales de decisión de la agencia. Fuente única para scripts/meta_ads/rules.py y para los agentes. Ajusta por cuenta copiando a config/account.json -> decision_rules_overrides.",
+  "min_data": {
+    "spend_multiple_of_target_cpa": 1.5,
+    "min_impressions": 3000,
+    "min_conversions_for_scale": 10
+  },
+  "kill": {
+    "spend_multiple_no_conversion": 2.0,
+    "cpa_multiple_of_target": 1.5,
+    "spend_multiple_for_cpa_kill": 3.0,
+    "roas_fraction_of_target": 0.6
+  },
+  "scale": {
+    "cpa_multiple_of_target": 0.8,
+    "roas_multiple_of_target": 1.25,
+    "max_frequency": 2.5,
+    "budget_step_pct": 20,
+    "min_hours_between_steps": 48
+  },
+  "iterate": {
+    "min_ctr_link_pct": 0.8,
+    "min_hook_rate_pct": 25,
+    "min_hold_rate_pct": 8,
+    "min_cvr_pct": 1.0
+  },
+  "fatigue": {
+    "frequency_prospecting": 3.0,
+    "frequency_retargeting": 6.0,
+    "ctr_drop_pct": 25,
+    "cpm_rise_pct": 20,
+    "cpa_rise_pct": 30,
+    "hook_rate_drop_pct": 20,
+    "signals_required": 2
+  },
+  "benchmarks": {
+    "_doc": "Referencias orientativas de ecommerce para detectar el paso débil del embudo (ajústalas a tu cuenta). Tasas en %.",
+    "landing_page_view_rate_pct": 70,
+    "add_to_cart_rate_pct": 6,
+    "initiate_checkout_rate_pct": 40,
+    "purchase_from_checkout_pct": 45,
+    "lead_from_lpv_pct": 8,
+    "min_clicks_for_confidence": 30,
+    "confidence_level": 0.95,
+    "elasticity_min_days": 5,
+    "elasticity_threshold": 0.3
+  }
+}

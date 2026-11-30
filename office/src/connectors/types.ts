@@ -95,6 +95,49 @@ export interface CrmConnector {
   push(event: "meeting_booked" | "won" | "lost" | "unsubscribed", lead: Lead): Promise<void>;
 }
 
+// ------------------------------------------------------------------ Meta Ads (módulo del backend Python)
+export interface MetaAdsDecision {
+  name: string; campaign?: string | null; decision: string; spend: number;
+  cpa: number | null; roas: number | null; reasons: string[]; proposed_action: string;
+}
+export interface MetaAdsAnalysis {
+  demo: boolean;
+  decision_counts: Record<string, number>;
+  summary: {
+    account: { account_name?: string | null; ad_account_id?: string | null; currency?: string | null };
+    period: { since?: string; until?: string };
+    kpis: Record<string, { value: number | null; delta?: number | null }>;
+    decisions: MetaAdsDecision[];
+    alerts: { level: string; text: string }[];
+    spend_at_risk?: number | null;
+    note: string;
+  };
+}
+export interface MetaAdsCampaignRequest {
+  queued: boolean;
+  status: string; // PENDIENTE_APROBACION | BLOQUEADO | SIMULADO
+  approval_id?: number;
+  summary?: { campaign?: string | null; daily_budget?: number | null; currency?: string | null; ads?: string[] };
+  validation?: { errors?: string[]; warnings?: string[] };
+  note?: string;
+  /** Si la auditoría lo bloquea: qué falta (IDs de página/formulario, copies, creatividades). */
+  missing?: string[];
+  next_step?: string;
+}
+export interface MetaAdsBrief {
+  product: string; link: string; daily_budget: number; aov: number;
+  business_type?: "leads" | "sales"; gross_margin?: number; country?: string; currency?: string;
+}
+/**
+ * Agencia de Meta Ads: analiza, planifica y PIDE crear en pausa. No hay método para crear, activar ni
+ * cambiar presupuestos: la creación real la aprueba una persona en la cola del backend y nace en PAUSED.
+ */
+export interface MetaAdsConnector {
+  status(): ConnectorStatus;
+  analyze(): Promise<MetaAdsAnalysis>;
+  requestCampaign(brief: MetaAdsBrief): Promise<MetaAdsCampaignRequest>;
+}
+
 /** Información que el simulador necesita para generar desenlaces realistas. */
 export interface SimContext {
   rng: import("@/lib/sim").Rng;
@@ -114,4 +157,5 @@ export interface Connectors {
   voice: VoiceConnector;
   calendar: CalendarConnector;
   crm: CrmConnector;
+  metaAds: MetaAdsConnector;
 }

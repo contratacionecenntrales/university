@@ -3,52 +3,176 @@
   "nodes": [
     {
       "parameters": {
-        "rule": { "interval": [ { "field": "cronExpression", "expression": "*/20 9-19 * * 1-5" } ] }
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/20 9-19 * * 1-5"
+            }
+          ]
+        }
       },
       "name": "Cada 20 min (L-V 9-19h)",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [0, 0]
+      "position": [
+        0,
+        0
+      ]
     },
     {
       "parameters": {
         "method": "POST",
         "url": "={{ $env.AGENCY_API_URL }}/api/jarvis/tick",
         "sendHeaders": true,
-        "headerParameters": { "parameters": [ { "name": "X-API-Key", "value": "={{ $env.AGENCY_API_KEY }}" } ] },
-        "options": { "timeout": 600000 }
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.AGENCY_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 600000
+        }
       },
       "name": "Jarvis tick",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [260, 0]
+      "position": [
+        260,
+        0
+      ]
     },
     {
       "parameters": {
-        "rule": { "interval": [ { "field": "cronExpression", "expression": "15 23 * * *" } ] }
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "15 23 * * *"
+            }
+          ]
+        }
       },
       "name": "Cada noche 23:15",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [0, 220]
+      "position": [
+        0,
+        220
+      ]
     },
     {
       "parameters": {
         "method": "POST",
         "url": "={{ $env.AGENCY_API_URL }}/api/jarvis/daily-review",
         "sendHeaders": true,
-        "headerParameters": { "parameters": [ { "name": "X-API-Key", "value": "={{ $env.AGENCY_API_KEY }}" } ] },
-        "options": { "timeout": 900000 }
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.AGENCY_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 900000
+        }
       },
       "name": "Revisión diaria",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [260, 220]
+      "position": [
+        260,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "40 7 * * *"
+            }
+          ]
+        }
+      },
+      "name": "Cada mañana 07:40",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENCY_API_URL }}/api/meta-ads/autopilot",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.AGENCY_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"execute\": true, \"last_days\": 7}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "name": "Meta Ads: autopiloto (solo lo que permita la cuenta)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        440
+      ]
     }
   ],
   "connections": {
-    "Cada 20 min (L-V 9-19h)": { "main": [ [ { "node": "Jarvis tick", "type": "main", "index": 0 } ] ] },
-    "Cada noche 23:15": { "main": [ [ { "node": "Revisión diaria", "type": "main", "index": 0 } ] ] }
+    "Cada 20 min (L-V 9-19h)": {
+      "main": [
+        [
+          {
+            "node": "Jarvis tick",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cada noche 23:15": {
+      "main": [
+        [
+          {
+            "node": "Revisión diaria",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cada mañana 07:40": {
+      "main": [
+        [
+          {
+            "node": "Meta Ads: autopiloto (solo lo que permita la cuenta)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
-  "settings": { "timezone": "Europe/Madrid" }
+  "settings": {
+    "timezone": "Europe/Madrid"
+  }
 }

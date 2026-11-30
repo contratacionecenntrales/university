@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import type {
   CalendarConnector, CallResult, CrmConnector, EnrichmentConnector, LeadSourceConnector, LlmConnector, LlmRequest,
-  MessagingConnector, RawLead, VoiceConnector,
+  MessagingConnector, MetaAdsAnalysis, MetaAdsBrief, MetaAdsCampaignRequest, MetaAdsConnector, RawLead, VoiceConnector,
 } from "./types";
 
 const live = (id: string, label: string, detail: string) => ({ id, label, mode: "live" as const, detail });
@@ -156,5 +156,36 @@ export class AgencyBackendCrm implements CrmConnector {
       signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) throw new Error(`Backend agencia respondió ${res.status}`);
+  }
+}
+
+/** Meta Ads a través del backend Python (módulo modules/meta-ads-agency). Solo lee y ENCOLA campañas en pausa. */
+export class AgencyMetaAds implements MetaAdsConnector {
+  constructor(private readonly baseUrl: string, private readonly apiKey: string) {}
+  status() { return live("metaads", "Meta Ads (módulo agencia)", host(this.baseUrl)); }
+
+  private async call<T>(path: string, body: unknown): Promise<T> {
+    const res = await fetch(`${this.baseUrl.replace(/\/$/, "")}/api/meta-ads/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": this.apiKey },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(120_000),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let detail = text.slice(0, 300);
+      try { detail = String((JSON.parse(text) as { detail?: unknown }).detail ?? detail); } catch { /* texto plano */ }
+      throw new Error(`Meta Ads (backend ${res.status}): ${detail}`);
+    }
+    return JSON.parse(text) as T;
+  }
+
+  analyze() { return this.call<MetaAdsAnalysis>("analyze", {}); }
+
+  requestCampaign(brief: MetaAdsBrief) {
+    return this.call<MetaAdsCampaignRequest>("campaign-request", {
+      brief: { business_type: "leads", country: "ES", currency: "EUR", gross_margin: 0.6, has_history: false, ...brief },
+      requested_by: "jarvis-oficina",
+    });
   }
 }

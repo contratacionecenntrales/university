@@ -1,0 +1,121 @@
+{
+  "meta": {
+    "brief_ref": "templates/brief-campana.md (ejemplo ficticio)",
+    "currency": "EUR",
+    "approved_budget_daily": 120,
+    "notes": "Ejemplo de estructura Testing ABO. IDs ficticios: sustituir por los reales de la cuenta."
+  },
+  "account_id": "act_000000000",
+  "page_id": "000000000000000",
+  "instagram_actor_id": "000000000000000",
+  "pixel_id": "000000000000000",
+  "kpi": {"type": "CPA", "target_cpa": 25, "target_roas": 3},
+  "campaign": {
+    "name": "SALES_TEST_ES_CONCEPTOS_20261201",
+    "objective": "OUTCOME_SALES",
+    "status": "PAUSED",
+    "special_ad_categories": [],
+    "buying_type": "AUCTION"
+  },
+  "adsets": [
+    {
+      "key": "as_dolor",
+      "name": "TEST_ES_BROAD_DOLOR_20261201",
+      "status": "PAUSED",
+      "stage": "TEST",
+      "daily_budget": 40,
+      "optimization_goal": "OFFSITE_CONVERSIONS",
+      "billing_event": "IMPRESSIONS",
+      "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
+      "promoted_object": {"pixel_id": "000000000000000", "custom_event_type": "PURCHASE"},
+      "targeting": {
+        "geo_locations": {"countries": ["ES"]},
+        "age_min": 18,
+        "targeting_automation": {"advantage_audience": 1}
+      }
+    },
+    {
+      "key": "as_mecanismo",
+      "name": "TEST_ES_BROAD_MECANISMO_20261201",
+      "status": "PAUSED",
+      "stage": "TEST",
+      "daily_budget": 40,
+      "optimization_goal": "OFFSITE_CONVERSIONS",
+      "billing_event": "IMPRESSIONS",
+      "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
+      "promoted_object": {"pixel_id": "000000000000000", "custom_event_type": "PURCHASE"},
+      "targeting": {
+        "geo_locations": {"countries": ["ES"]},
+        "age_min": 18,
+        "targeting_automation": {"advantage_audience": 1}
+      }
+    },
+    {
+      "key": "as_prueba",
+      "name": "TEST_ES_BROAD_PRUEBASOCIAL_20261201",
+      "status": "PAUSED",
+      "stage": "TEST",
+      "daily_budget": 40,
+      "optimization_goal": "OFFSITE_CONVERSIONS",
+      "billing_event": "IMPRESSIONS",
+      "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
+      "promoted_object": {"pixel_id": "000000000000000", "custom_event_type": "PURCHASE"},
+      "targeting": {
+        "geo_locations": {"countries": ["ES"]},
+        "age_min": 18,
+        "targeting_automation": {"advantage_audience": 1}
+      }
+    }
+  ],
+  "creatives": [
+    {
+      "key": "c_dolor_h1", "name": "VID_DOLOR_H1", "format": "VIDEO_REEL", "angle": "DOLOR",
+      "hook": "Si tu espalda avisa a las 11:00, el problema no es tu silla.",
+      "primary_text": "Si tu espalda avisa a las 11:00, el problema no es tu silla.\n\nEs pasar 8 horas en la misma postura. Nuestro soporte lumbar se adapta a ti y te recuerda moverte.\n\n+4.000 reseñas de 4,8★. Envío gratis y 30 días de prueba.",
+      "headline": "Trabaja sentado sin pagar el precio",
+      "description": "Envío gratis · 30 días",
+      "cta": "SHOP_NOW",
+      "link": "https://ejemplo.com/soporte-lumbar",
+      "url_tags": "utm_source=meta&utm_medium=paid_social&utm_campaign={{campaign.name}}&utm_content={{ad.name}}",
+      "asset_brief": "Reel 9:16, 25 s. 0-3 s: persona se toca la espalda frente al portátil, texto en pantalla con el hook."
+    },
+    {
+      "key": "c_dolor_h2", "name": "VID_DOLOR_H2", "format": "VIDEO_REEL", "angle": "DOLOR",
+      "hook": "3 señales de que tu postura te está costando energía.",
+      "primary_text": "3 señales de que tu postura te está costando energía (la 2ª casi nadie la nota).\n\nSoporte lumbar adaptable, +4.000 reseñas de 4,8★. Prueba 30 días.",
+      "headline": "Más energía al final del día",
+      "description": "Prueba 30 días",
+      "cta": "SHOP_NOW",
+      "link": "https://ejemplo.com/soporte-lumbar",
+      "url_tags": "utm_source=meta&utm_medium=paid_social&utm_campaign={{campaign.name}}&utm_content={{ad.name}}"
+    },
+    {
+      "key": "c_mec", "name": "IMG_MECANISMO_A", "format": "IMAGE", "angle": "MECANISMO",
+      "hook": "No es un cojín. Es un soporte que sigue tu curva natural.",
+      "primary_text": "No es un cojín. Es un soporte que sigue tu curva natural con espuma de doble densidad.\n\nPor eso funciona cuando los cojines normales se aplastan a la semana.",
+      "headline": "Doble densidad, cero aplastamiento",
+      "description": "Envío gratis",
+      "cta": "LEARN_MORE",
+      "link": "https://ejemplo.com/soporte-lumbar",
+      "url_tags": "utm_source=meta&utm_medium=paid_social&utm_campaign={{campaign.name}}&utm_content={{ad.name}}"
+    },
+    {
+      "key": "c_prueba", "name": "UGC_PRUEBA_SOCIAL_V1", "format": "UGC", "angle": "PRUEBA_SOCIAL",
+      "hook": "Lo compré escéptica. Esto es lo que pasó tras 2 semanas.",
+      "primary_text": "Lo compré escéptica. Esto es lo que pasó tras 2 semanas teletrabajando con él.\n\n+4.000 reseñas de 4,8★ dicen lo mismo.",
+      "headline": "4,8★ en +4.000 reseñas",
+      "description": "30 días de prueba",
+      "cta": "SHOP_NOW",
+      "link": "https://ejemplo.com/soporte-lumbar",
+      "url_tags": "utm_source=meta&utm_medium=paid_social&utm_campaign={{campaign.name}}&utm_content={{ad.name}}"
+    }
+  ],
+  "ads": [
+    {"name": "AD_DOLOR_H1", "adset_key": "as_dolor", "creative_key": "c_dolor_h1", "status": "PAUSED"},
+    {"name": "AD_DOLOR_H2", "adset_key": "as_dolor", "creative_key": "c_dolor_h2", "status": "PAUSED"},
+    {"name": "AD_MECANISMO_A", "adset_key": "as_mecanismo", "creative_key": "c_mec", "status": "PAUSED"},
+    {"name": "AD_MECANISMO_A_COPY", "adset_key": "as_mecanismo", "creative_key": "c_mec", "status": "PAUSED"},
+    {"name": "AD_PRUEBA_V1", "adset_key": "as_prueba", "creative_key": "c_prueba", "status": "PAUSED"},
+    {"name": "AD_PRUEBA_V1_B", "adset_key": "as_prueba", "creative_key": "c_prueba", "status": "PAUSED"}
+  ]
+}

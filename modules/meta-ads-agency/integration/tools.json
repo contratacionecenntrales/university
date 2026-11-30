@@ -1,0 +1,307 @@
+[
+  {
+    "name": "meta_ads_get_rules",
+    "description": "Devuelve las reglas de oro de la agencia y los umbrales de decisión (pausar/escalar/iterar, fatiga, benchmarks del embudo). Úsala al empezar para conocer los criterios. Solo lectura.",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meta_ads_doctor",
+    "description": "Diagnóstico: indica si hay token de Marketing API, versión de API, cuenta configurada (act_ID, moneda, evento, margen, KPI) y si la plataforma tiene configurada la aprobación humana. Solo lectura.",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meta_ads_plan",
+    "description": "Planificador estratégico determinista. A partir de la unidad económica y el presupuesto calcula CPA máximo/objetivo, ROAS de equilibrio, evento de optimización según volumen, arquitectura (CONSOLIDADA / TESTING / TESTING+ESCALADO) y devuelve specs de campaña con TODO en PAUSED y copies marcados PENDIENTE (debes sustituirlos por copies reales antes de validar). No escribe nada en Meta.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "brief": {
+          "type": "object",
+          "description": "Datos del negocio. Requiere daily_budget y (target_cpa) o (aov + gross_margin) o (aov + target_roas).",
+          "properties": {
+            "business_type": {
+              "type": "string",
+              "enum": [
+                "sales",
+                "leads"
+              ]
+            },
+            "product": {
+              "type": "string"
+            },
+            "link": {
+              "type": "string",
+              "description": "URL https de destino"
+            },
+            "country": {
+              "type": "string",
+              "description": "ISO-2, p. ej. ES"
+            },
+            "currency": {
+              "type": "string",
+              "description": "ISO-3, p. ej. EUR"
+            },
+            "aov": {
+              "type": "number",
+              "description": "Ticket medio"
+            },
+            "gross_margin": {
+              "type": "number",
+              "description": "Margen bruto 0-1 o 0-100"
+            },
+            "target_cpa": {
+              "type": "number"
+            },
+            "target_roas": {
+              "type": "number"
+            },
+            "daily_budget": {
+              "type": "number",
+              "description": "Presupuesto diario APROBADO por la persona"
+            },
+            "has_history": {
+              "type": "boolean",
+              "description": "La cuenta tiene anuncios ganadores probados"
+            },
+            "concepts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "DOLOR",
+                  "DESEO",
+                  "PRUEBA_SOCIAL",
+                  "OBJECION",
+                  "MECANISMO",
+                  "URGENCIA_OFERTA"
+                ]
+              }
+            },
+            "account_id": {
+              "type": "string"
+            },
+            "pixel_id": {
+              "type": "string"
+            },
+            "page_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "daily_budget"
+          ]
+        }
+      },
+      "required": [
+        "brief"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meta_ads_offer_lab",
+    "description": "Laboratorio de oferta con los marcos públicos de Alex Hormozi ($100M Offers/$100M Leads): puntúa la Ecuación de Valor (resultado soñado, probabilidad percibida, tiempo, esfuerzo) e indica la palanca más débil, audita la Oferta Grand Slam (qué falta: prueba, garantía, bonos, urgencia real…), propone nombres MAGIC, imanes de leads y hooks. Nunca inventa pruebas, garantías ni regalos: solo usa los datos que reciba. No escribe nada en Meta.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "offer": {
+          "type": "object",
+          "description": "Ver templates/oferta-hormozi.json: product, avatar, dream_outcome, timeframe, effort_removed, pain, mechanism, proof, guarantee, bonuses, scarcity, lead_magnet y puntuaciones 1-10"
+        },
+        "hooks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "Nº de hooks (por defecto 10)"
+        }
+      },
+      "required": [
+        "offer"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meta_ads_validate_spec",
+    "description": "Auditor determinista de un campaign spec: bloquea cualquier objeto que no esté en PAUSED, presupuesto por encima del aprobado o de los topes, objetivo/evento incoherentes, URLs no https, CTAs inválidos, copies PENDIENTE, claves duplicadas; avisa de riesgos de políticas de Meta (atributos personales, claims garantizados…). Devuelve verdict APROBADO / APROBADO CON CAMBIOS / BLOQUEADO. Obligatorio antes de crear.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "spec": {
+          "type": "object",
+          "description": "Campaign spec (ver templates/campaign-spec.schema.json)"
+        },
+        "account": {
+          "type": "object",
+          "description": "Opcional: config de cuenta con topes y moneda"
+        }
+      },
+      "required": [
+        "spec"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meta_ads_analyze",
+    "description": "Analiza rendimiento con datos REALES ya obtenidos (respuesta de insights del MCP oficial de Meta o de la Marketing API como lista de filas, o un CSV exportado de Ads Manager en texto). Devuelve KPIs con variación vs. periodo anterior, decisión por anuncio (PAUSAR/ESCALAR/ITERAR/MANTENER/DATOS INSUFICIENTES) con motivo y acción propuesta, alertas (fatiga, gasto sin conversión, tracking, pérdidas) y métricas avanzadas (POAS, contribución, paso débil del embudo, significancia estadística, elasticidad, proyección mensual, segmentos peores). Genera dashboard HTML. Solo lectura.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "description": "Periodo actual: lista de filas de insights (nivel anuncio, agregadas por periodo) o texto JSON/CSV",
+          "type": [
+            "array",
+            "string"
+          ]
+        },
+        "previous": {
+          "description": "Periodo anterior equivalente (opcional)",
+          "type": [
+            "array",
+            "string"
+          ]
+        },
+        "daily": {
+          "description": "Serie diaria de cuenta con time_increment=1 (opcional, para tendencias y elasticidad)",
+          "type": [
+            "array",
+            "string"
+          ]
+        },
+        "breakdown": {
+          "description": "Insights con breakdowns publisher_platform/platform_position y/o age/gender (opcional)",
+          "type": [
+            "array",
+            "string"
+          ]
+        },
+        "account": {
+          "type": "object",
+          "description": "Config de cuenta (kpi.target_cpa o target_roas, currency, conversion_event, gross_margin). Si se omite se usa la configurada."
+        },
+        "detail": {
+          "type": "string",
+          "enum": [
+            "summary",
+            "full"
+          ],
+          "description": "summary (por defecto) o full con el análisis completo"
+        },
+        "save_report": {
+          "type": "boolean",
+          "description": "Guardar dashboard HTML/MD/JSON (por defecto true)"
+        }
+      },
+      "required": [
+        "current"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meta_ads_fetch_and_analyze",
+    "description": "Descarga insights reales vía Marketing API (requiere META_ACCESS_TOKEN con ads_read en el servidor): últimos N días completos + periodo anterior + serie diaria + estados + desgloses, y los analiza como meta_ads_analyze. Úsala solo si no tienes el MCP oficial de Meta. Solo lectura.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "description": "act_<números>; si se omite, la configurada"
+        },
+        "last_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90,
+          "description": "Por defecto 7"
+        },
+        "breakdowns": {
+          "type": "boolean",
+          "description": "Incluir desgloses (por defecto true)"
+        },
+        "detail": {
+          "type": "string",
+          "enum": [
+            "summary",
+            "full"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meta_ads_create_paused",
+    "description": "Crea en Meta la campaña, ad sets, creatividades y anuncios de un spec, TODO en PAUSED, y verifica el estado leyendo de vuelta. Con execute=false (por defecto) es un dry-run que no envía nada y muestra las peticiones. Con execute=true la PLATAFORMA pide aprobación a una persona; si no aprueba o no hay mecanismo de aprobación, no se crea nada. Nunca activa campañas ni sube presupuestos (eso lo hace una persona en Ads Manager). Antes de llamar con execute=true presenta a la persona: estructura, objetivo, evento, presupuesto diario y mensual estimado, segmentación, copies y URLs.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "spec": {
+          "type": "object",
+          "description": "Campaign spec validado (sin errores en meta_ads_validate_spec)"
+        },
+        "execute": {
+          "type": "boolean",
+          "description": "false = dry-run (por defecto); true = crear en PAUSED tras aprobación humana gestionada por la plataforma"
+        }
+      },
+      "required": [
+        "spec"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meta_ads_autopilot",
+    "description": "Ciclo diario de la agencia: descarga métricas (o usa las que pases), analiza, y según account.autopilot (configurado por la persona): PAUSA anuncios perdedores con salvaguardas (nunca deja un ad set vacío, límite por ejecución, no actúa con datos viejos ni con tracking roto) y CREA EN PAUSA nuevas iteraciones de copy sobre el mismo asset de anuncios fatigados y ganadores. Escalar presupuesto siempre queda como PROPUESTA para aprobación humana. Con execute=false es una simulación completa sin tocar Meta.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "execute": {
+          "type": "boolean",
+          "description": "false = simulación (por defecto); true = aplicar las acciones AUTO permitidas por la config"
+        },
+        "last_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90
+        },
+        "current": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Opcional: insights ya obtenidos (si se omite, se descargan por API)"
+        },
+        "previous": {
+          "type": [
+            "array",
+            "string"
+          ]
+        },
+        "daily": {
+          "type": [
+            "array",
+            "string"
+          ]
+        },
+        "crm": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Opcional: resultados del CRM por anuncio (anuncio, cualificados, ventas, ingresos)"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+]

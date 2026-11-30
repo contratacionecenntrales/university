@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from . import office, prompts
+from . import meta_ads, office, prompts
 from .agents import commercial
 from .agents.jarvis import _experiment_pct
 from .audit import log_run
@@ -61,6 +61,9 @@ def _execute(session: Session, ap: Approval) -> None:
         pv = session.get(PromptVersion, ap.entity_id)
         if pv:
             prompts.promote(session, pv)
+    elif ap.action == meta_ads.CREATE_ACTION:
+        # Crea la campaña EN PAUSA en Meta (el módulo vuelve a auditar y verifica el estado tras crear)
+        meta_ads.execute_approved(session, ap)
     # review_blocked_quote: aprobar = "visto"; el presupuesto sigue bloqueado y debe rehacerse
 
 

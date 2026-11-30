@@ -18,7 +18,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from .. import brain, office, state
+from .. import brain, meta_ads, office, state
 from ..agents import commercial, finance, jarvis, operations, prospector
 from ..approvals import ApprovalError, decide
 from ..db import init_engine, session_scope
@@ -39,6 +39,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Agencia IA — Jarvis", lifespan=lifespan)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+templates.env.globals["public_payload"] = meta_ads.public_payload  # resumen legible (el spec de Meta Ads es enorme)
 basic = HTTPBasic()
 
 
@@ -158,6 +159,89 @@ def api_metrics():
 
 # ---------------------------------------------------------------- baja pública
 
+# ---------------------------------------------------------------- Meta Ads (modules/meta-ads-agency)
+# Leer, analizar, planificar y validar es autónomo. Crear campañas solo encola una aprobación humana
+# (y aun aprobada, todo nace en PAUSED). No hay endpoint para activar ni para subir presupuestos.
+
+class MetaAnalyzeIn(BaseModel):
+    current: list[dict] | str | None = None
+    previous: list[dict] | str | None = None
+    daily: list[dict] | str | None = None
+    breakdown: list[dict] | str | None = None
+    last_days: int = 7
+
+
+class MetaOfferIn(BaseModel):
+    offer: dict
+    hooks: int = 10
+
+
+class MetaBriefIn(BaseModel):
+    brief: dict
+
+
+class MetaSpecIn(BaseModel):
+    spec: dict
+
+
+class MetaCampaignIn(BaseModel):
+    brief: dict | None = None
+    spec: dict | None = None
+    requested_by: str = "jarvis"
+
+
+class MetaAutopilotIn(BaseModel):
+    execute: bool = False
+    last_days: int = 7
+
+
+def _meta(fn):
+    try:
+        return fn()
+    except meta_ads.MetaAdsError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@app.get("/api/meta-ads/status", dependencies=[Depends(require_api_key)])
+def meta_status():
+    with session_scope() as s:
+        return _meta(lambda: meta_ads.status(s))
+
+
+@app.post("/api/meta-ads/analyze", dependencies=[Depends(require_api_key)])
+def meta_analyze(payload: MetaAnalyzeIn):
+    with session_scope() as s:
+        return _meta(lambda: meta_ads.analyze(s, payload.model_dump(exclude_none=True)))
+
+
+@app.post("/api/meta-ads/offer", dependencies=[Depends(require_api_key)])
+def meta_offer(payload: MetaOfferIn):
+    return _meta(lambda: meta_ads.offer_lab(payload.offer, payload.hooks))
+
+
+@app.post("/api/meta-ads/plan", dependencies=[Depends(require_api_key)])
+def meta_plan(payload: MetaBriefIn):
+    return _meta(lambda: meta_ads.plan(payload.brief))
+
+
+@app.post("/api/meta-ads/validate", dependencies=[Depends(require_api_key)])
+def meta_validate(payload: MetaSpecIn):
+    return _meta(lambda: meta_ads.validate(payload.spec))
+
+
+@app.post("/api/meta-ads/campaign-request", dependencies=[Depends(require_api_key)])
+def meta_campaign_request(payload: MetaCampaignIn):
+    with session_scope() as s:
+        return _meta(lambda: meta_ads.request_campaign(s, brief=payload.brief, spec=payload.spec,
+                                                       requested_by=payload.requested_by[:60]))
+
+
+@app.post("/api/meta-ads/autopilot", dependencies=[Depends(require_api_key)])
+def meta_autopilot(payload: MetaAutopilotIn):
+    with session_scope() as s:
+        return _meta(lambda: meta_ads.autopilot(s, payload.execute, payload.last_days))
+
+
 @app.get("/baja", response_class=HTMLResponse)
 def optout(email: str, t: str):
     if not verify_optout(email, t):
@@ -195,6 +279,8 @@ def approval_action(approval_id: int, decision: str = Form(...), user: str = Dep
             decide(s, ap, decision == "approve", user)
         except ApprovalError as e:
             raise HTTPException(409, str(e))
+        except meta_ads.MetaAdsError as e:  # no se creó nada: la aprobación sigue pendiente
+            raise HTTPException(422, str(e))
     return RedirectResponse("/", status_code=303)
 
 
@@ -220,7 +306,7 @@ def office_page(request: Request, user: str = Depends(require_admin)):
 
 def _decisions(s) -> list[dict]:
     return [{"id": a.id, "action": a.action, "owner": office.approval_owner(a.action), "reason": a.reason,
-             "payload": a.payload, "entity_type": a.entity_type, "entity_id": a.entity_id,
+             "payload": meta_ads.public_payload(a), "entity_type": a.entity_type, "entity_id": a.entity_id,
              "created_at": a.created_at.isoformat() + "Z"}
             for a in s.query(Approval).filter_by(status="pending").order_by(Approval.id.desc()).limit(50)]
 
@@ -306,6 +392,8 @@ def office_decision(approval_id: int, payload: DecisionIn, user: str = Depends(r
             decide(s, ap, payload.approve, user)
         except ApprovalError as e:
             raise HTTPException(409, str(e))
+        except meta_ads.MetaAdsError as e:  # no se creó nada: la aprobación sigue pendiente
+            raise HTTPException(422, str(e))
     return {"ok": True}
 
 

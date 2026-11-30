@@ -53,6 +53,10 @@ El sistema no solo mide actividad, mide **dinero**:
 - Jarvis responde a «¿cuánto facturamos?», «¿cuál es mi cuello de botella?», «¿qué fuente rinde más?»,
   «clientes en riesgo» e «informe semanal».
 
+- **Meta Ads:** con el backend conectado (`AGENCY_API_URL` y `AGENCY_API_KEY`), Jarvis analiza la cuenta de
+  Facebook/Instagram («¿cómo van los anuncios de Meta?») y puede pedir una campaña, que queda pendiente de
+  aprobación humana en el backend y se crea en pausa. Sin backend usa la cuenta demo del módulo (avisa de ello).
+
 ![Clientes, test de oferta y segmentos](../docs/negocio-clientes.png)
 ![Segmentos e informe semanal](../docs/negocio-segmentos.png)
 ![Políticas de crecimiento](../docs/autonomia-crecimiento.png)
@@ -250,7 +254,7 @@ npm run soak           # 5 semillas × 2000 ticks informando de invariantes rota
 
 | Comando | Qué cubre |
 |---|---|
-| `npm test` | **113 pruebas** (incluidas 42 del modelo de dinero y crecimiento) (+4 de Postgres si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
+| `npm test` | **120 pruebas** (incluidas 42 del modelo de dinero y crecimiento y 7 de Meta Ads) (+4 de Postgres si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
 | `npm run test:integration` | Compila y arranca el servidor de producción: **19 pruebas de API** (Jarvis, auth, validación, SSE, decisiones, webhooks con secreto, persistencia tras reiniciar) y **14 E2E en Chromium + 9 del modo Jarvis por voz** (Jarvis por chat y confirmación, mapa, ficha, chat, decisiones, Shared Brain, Lead Vault, autonomía, filtros, zoom/arrastre, móvil, modo claro, cero errores de consola) |
 | `TEST_DATABASE_URL=postgresql://… npm run test:postgres` | Adaptador Postgres contra una base real: ida y vuelta (incluidos clientes e informes), archivado, poda, auditoría completa de eventos, reinicio |
 

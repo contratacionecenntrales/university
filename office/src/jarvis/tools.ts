@@ -190,6 +190,52 @@ export const TOOLS: JarvisTool[] = [
   }),
 
   tool({
+    name: "meta_ads_analizar", level: "read",
+    description: "Analiza la cuenta de Meta Ads (Facebook/Instagram) con el módulo de la agencia: KPIs del periodo frente al anterior, " +
+      "qué anuncios pausar, escalar o iterar (con el motivo) y alertas. Sin backend conectado usa la cuenta DEMO (datos ficticios): dilo. " +
+      "Escalar o activar son PROPUESTAS: las hace una persona en Ads Manager.",
+    schema: z.object({}),
+    run: async (_i, ctx) => {
+      const r = await ctx.engine.connectors.metaAds.analyze();
+      const s = r.summary;
+      const k = (n: string) => s.kpis[n]?.value ?? null;
+      const order: Record<string, number> = { PAUSAR: 0, ESCALAR: 1, ITERAR: 2 };
+      return {
+        demo: r.demo, cuenta: s.account.account_name ?? s.account.ad_account_id, moneda: s.account.currency,
+        periodo: `${s.period.since ?? "?"} → ${s.period.until ?? "?"}`,
+        kpis: { gasto: k("spend"), conversiones: k("conversions"), cpa: k("cpa"), roas: k("roas"), ctr: k("ctr_link"),
+          cpaVsAnteriorPct: s.kpis.cpa?.delta ?? null },
+        decisiones: r.decision_counts,
+        acciones: [...s.decisions].sort((a, b) => (order[a.decision] ?? 9) - (order[b.decision] ?? 9)).slice(0, 6)
+          .map((d) => ({ anuncio: d.name, decision: d.decision, gasto: d.spend, cpa: d.cpa, motivo: d.reasons[0] ?? "", accion: d.proposed_action })),
+        alertas: s.alerts.slice(0, 4).map((x) => x.text),
+        nota: s.note,
+      };
+    },
+  }),
+
+  tool({
+    name: "meta_ads_solicitar_campana", level: "act",
+    description: "Pide al módulo de Meta Ads una campaña de captación de leads: planifica (economía, arquitectura y copies), la audita " +
+      "y, si pasa, la deja PENDIENTE DE APROBACIÓN HUMANA en la cola del backend. No crea ni activa nada en Meta: " +
+      "si una persona la aprueba se crea EN PAUSA y la activación se hace en Ads Manager.",
+    schema: z.object({
+      producto: z.string().min(2).max(120),
+      url: z.string().url().max(300),
+      presupuesto_diario_eur: z.number().min(5).max(500),
+      valor_cliente_eur: z.number().min(1).max(100000).describe("Ingreso medio por cliente (AOV)"),
+    }),
+    run: async ({ producto, url, presupuesto_diario_eur, valor_cliente_eur }, ctx) => {
+      const r = await ctx.engine.connectors.metaAds.requestCampaign({ product: producto, link: url,
+        daily_budget: presupuesto_diario_eur, aov: valor_cliente_eur });
+      ctx.actions.push({ tool: "meta_ads_solicitar_campana", summary: r.queued
+        ? `Campaña «${r.summary?.campaign ?? producto}» en cola de aprobación (#${r.approval_id})`
+        : r.status === "BLOQUEADO" ? `Campaña bloqueada por la auditoría: falta ${(r.missing ?? []).length || "información"}` : "Campaña simulada (backend no conectado)" });
+      return r;
+    },
+  }),
+
+  tool({
     name: "cuello_de_botella", level: "read",
     description: "Detecta la etapa del embudo que más frena el crecimiento (teoría de restricciones) y devuelve qué hacer. Úsala para '¿qué mejoro?', '¿cómo crezco?'.",
     schema: z.object({}),

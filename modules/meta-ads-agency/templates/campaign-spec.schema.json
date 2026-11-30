@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "campaign-spec.schema.json",
+  "title": "Meta Ads Campaign Spec (borrador en PAUSED)",
+  "description": "Contrato entre agentes, auditor y creación (MCP o scripts/create_from_spec.py). Presupuestos en unidades mayores de la moneda (p. ej. 50.0 = 50 €); la conversión a céntimos la hace el script. Nomenclatura: [OBJ]_[ETAPA]_[MERCADO]_[CONCEPTO]_[AAAAMMDD].",
+  "type": "object",
+  "required": ["meta", "account_id", "campaign", "adsets", "creatives", "ads"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["currency", "approved_budget_daily"],
+      "properties": {
+        "brief_ref": {"type": "string"},
+        "currency": {"type": "string", "minLength": 3, "maxLength": 3},
+        "approved_budget_daily": {"type": "number", "exclusiveMinimum": 0, "description": "Presupuesto diario total que el humano aprobó."},
+        "notes": {"type": "string"}
+      }
+    },
+    "account_id": {"type": "string", "pattern": "^act_[0-9]+$"},
+    "page_id": {"type": "string"},
+    "instagram_actor_id": {"type": "string"},
+    "pixel_id": {"type": "string"},
+    "kpi": {
+      "type": "object",
+      "properties": {
+        "type": {"enum": ["CPA", "ROAS"]},
+        "target_cpa": {"type": "number"},
+        "target_roas": {"type": "number"}
+      }
+    },
+    "campaign": {
+      "type": "object",
+      "required": ["name", "objective", "status"],
+      "properties": {
+        "name": {"type": "string"},
+        "objective": {"enum": ["OUTCOME_SALES", "OUTCOME_LEADS", "OUTCOME_ENGAGEMENT", "OUTCOME_TRAFFIC", "OUTCOME_AWARENESS", "OUTCOME_APP_PROMOTION"]},
+        "status": {"const": "PAUSED"},
+        "special_ad_categories": {"type": "array", "items": {"enum": ["CREDIT", "EMPLOYMENT", "HOUSING", "ISSUES_ELECTIONS_POLITICS", "FINANCIAL_PRODUCTS_SERVICES"]}},
+        "buying_type": {"const": "AUCTION"},
+        "bid_strategy": {"enum": ["LOWEST_COST_WITHOUT_CAP", "COST_CAP", "LOWEST_COST_WITH_BID_CAP", "LOWEST_COST_WITH_MIN_ROAS"]},
+        "daily_budget": {"type": "number", "description": "Solo si CBO (Advantage campaign budget)."},
+        "lifetime_budget": {"type": "number"},
+        "end_time": {"type": "string"}
+      }
+    },
+    "adsets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["key", "name", "status", "optimization_goal", "targeting"],
+        "properties": {
+          "key": {"type": "string"},
+          "name": {"type": "string"},
+          "status": {"const": "PAUSED"},
+          "daily_budget": {"type": "number"},
+          "lifetime_budget": {"type": "number"},
+          "end_time": {"type": "string"},
+          "start_time": {"type": "string"},
+          "optimization_goal": {"enum": ["OFFSITE_CONVERSIONS", "LEAD_GENERATION", "QUALITY_LEAD", "LINK_CLICKS", "LANDING_PAGE_VIEWS", "IMPRESSIONS", "REACH", "THRUPLAY", "VALUE", "CONVERSATIONS", "POST_ENGAGEMENT", "APP_INSTALLS"]},
+          "billing_event": {"enum": ["IMPRESSIONS", "LINK_CLICKS", "THRUPLAY"]},
+          "bid_strategy": {"type": "string"},
+          "bid_amount": {"type": "number"},
+          "destination_type": {"type": "string"},
+          "promoted_object": {
+            "type": "object",
+            "properties": {
+              "pixel_id": {"type": "string"},
+              "custom_event_type": {"type": "string"},
+              "page_id": {"type": "string"}
+            }
+          },
+          "targeting": {
+            "type": "object",
+            "required": ["geo_locations"],
+            "properties": {
+              "geo_locations": {"type": "object"},
+              "age_min": {"type": "integer"},
+              "age_max": {"type": "integer"},
+              "genders": {"type": "array"},
+              "locales": {"type": "array"},
+              "targeting_automation": {"type": "object", "description": "{\"advantage_audience\": 1} para Advantage+ audience"},
+              "excluded_custom_audiences": {"type": "array"}
+            }
+          },
+          "stage": {"enum": ["TEST", "SCALE", "RETARGETING"]}
+        }
+      }
+    },
+    "creatives": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["key", "name", "format", "angle", "primary_text", "headline", "cta", "link"],
+        "properties": {
+          "key": {"type": "string"},
+          "name": {"type": "string"},
+          "format": {"enum": ["VIDEO_REEL", "VIDEO_FEED", "IMAGE", "CAROUSEL", "UGC"]},
+          "angle": {"enum": ["DOLOR", "DESEO", "PRUEBA_SOCIAL", "OBJECION", "MECANISMO", "URGENCIA_OFERTA"]},
+          "hook": {"type": "string"},
+          "primary_text": {"type": "string"},
+          "headline": {"type": "string"},
+          "description": {"type": "string"},
+          "cta": {"type": "string"},
+          "link": {"type": "string"},
+          "url_tags": {"type": "string"},
+          "image_hash": {"type": "string"},
+          "image_url": {"type": "string"},
+          "video_id": {"type": "string"},
+          "asset_brief": {"type": "string", "description": "Instrucciones para diseño/edición si el asset aún no existe."}
+        }
+      }
+    },
+    "ads": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "adset_key", "creative_key", "status"],
+        "properties": {
+          "name": {"type": "string"},
+          "adset_key": {"type": "string"},
+          "creative_key": {"type": "string"},
+          "status": {"const": "PAUSED"}
+        }
+      }
+    }
+  }
+}

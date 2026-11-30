@@ -1,9 +1,10 @@
 // Conectores simulados: sin coste ni red, con desenlaces probabilísticos realistas.
 import { createRng, fakeCompany, fakeContact, fakePhone } from "@/lib/sim";
 
+import metaAdsDemo from "./meta-ads-demo.json";
 import type {
   CalendarConnector, CallResult, CrmConnector, EnrichmentConnector, LeadSourceConnector, LlmConnector,
-  LlmRequest, MessagingConnector, VoiceConnector,
+  LlmRequest, MessagingConnector, MetaAdsAnalysis, MetaAdsBrief, MetaAdsCampaignRequest, MetaAdsConnector, VoiceConnector,
 } from "./types";
 
 const rng = createRng(42);
@@ -113,6 +114,16 @@ export class MockCalendar implements CalendarConnector {
     const d = new Date(Date.now() + rng.int(1, 6) * 86400000);
     d.setHours(rng.pick([9, 10, 11, 12, 16, 17]), rng.pick([0, 30]), 0, 0);
     return { booked: rng.chance(0.9), slot: d.toISOString(), tokens: 0, costUsd: 0 };
+  }
+}
+
+/** Meta Ads sin backend: análisis de la cuenta DEMO del módulo (datos ficticios, marcados como demo). */
+export class MockMetaAds implements MetaAdsConnector {
+  status() { return mock("metaads", "Meta Ads (módulo agencia)"); }
+  async analyze(): Promise<MetaAdsAnalysis> { return structuredClone(metaAdsDemo) as MetaAdsAnalysis; }
+  async requestCampaign(_brief?: MetaAdsBrief): Promise<MetaAdsCampaignRequest> {
+    return { queued: false, status: "SIMULADO",
+      note: "Simulación: conecta el backend Python (AGENCY_API_URL y AGENCY_API_KEY) para planificar y encolar campañas reales en pausa." };
   }
 }
 

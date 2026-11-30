@@ -1,10 +1,10 @@
 import type { ConnectorStatus } from "@/domain/types";
 
 import {
-  AgencyBackendCrm, AnthropicLlm, WebhookCalendar, WebhookCrm, WebhookEnrichment, WebhookLeadSource, WebhookMessaging,
+  AgencyBackendCrm, AgencyMetaAds, AnthropicLlm, WebhookCalendar, WebhookCrm, WebhookEnrichment, WebhookLeadSource, WebhookMessaging,
   WebhookVoice,
 } from "./live";
-import { MockCalendar, MockCrm, MockEnrichment, MockLeadSource, MockLlm, MockMessaging, MockVoice } from "./mock";
+import { MockCalendar, MockCrm, MockEnrichment, MockLeadSource, MockLlm, MockMessaging, MockMetaAds, MockVoice } from "./mock";
 import type { Connectors } from "./types";
 
 /**
@@ -29,11 +29,12 @@ export function buildConnectors(): Connectors {
     calendar: env("CALENDAR_WEBHOOK_URL") ? new WebhookCalendar(env("CALENDAR_WEBHOOK_URL")!) : new MockCalendar(),
     crm: agencyUrl && process.env.AGENCY_API_KEY ? new AgencyBackendCrm(agencyUrl, process.env.AGENCY_API_KEY)
       : env("CRM_WEBHOOK_URL") ? new WebhookCrm(env("CRM_WEBHOOK_URL")!) : new MockCrm(),
+    metaAds: agencyUrl && process.env.AGENCY_API_KEY ? new AgencyMetaAds(agencyUrl, process.env.AGENCY_API_KEY) : new MockMetaAds(),
   };
 }
 
 export function connectorStatuses(c: Connectors): ConnectorStatus[] {
-  return [c.llm, c.leadSource, c.enrichment, c.email, c.whatsapp, c.voice, c.calendar, c.crm].map((x) => x.status());
+  return [c.llm, c.leadSource, c.enrichment, c.email, c.whatsapp, c.voice, c.calendar, c.crm, c.metaAds].map((x) => x.status());
 }
 
 export type { Connectors } from "./types";

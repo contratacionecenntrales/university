@@ -1,0 +1,139 @@
+{
+ "demo": true,
+ "decision_counts": {
+  "PAUSAR": 2,
+  "ESCALAR": 2,
+  "ITERAR": 2
+ },
+ "summary": {
+  "account": {
+   "account_name": "Cuenta DEMO (datos ficticios)",
+   "ad_account_id": "act_000000000",
+   "currency": "EUR",
+   "conversion_event": "purchase"
+  },
+  "period": {
+   "since": "2026-11-22",
+   "until": "2026-11-28",
+   "has_comparison": true
+  },
+  "kpis": {
+   "spend": {
+    "value": 2482.77,
+    "delta": 4.2
+   },
+   "conversions": {
+    "value": 105.0,
+    "delta": -23.9
+   },
+   "cpa": {
+    "value": 23.65,
+    "delta": 37.0
+   },
+   "roas": {
+    "value": 2.61,
+    "delta": -26.4
+   },
+   "ctr_link": {
+    "value": 1.28,
+    "delta": -11.7
+   },
+   "cpm": {
+    "value": 10.02,
+    "delta": 6.4
+   },
+   "frequency": {
+    "value": 1.85,
+    "delta": 10.4
+   }
+  },
+  "decisions": [
+   {
+    "name": "CAR_OFERTA_BF",
+    "campaign": "SALES_TEST_ES_CONCEPTOS_20261115",
+    "decision": "PAUSAR",
+    "spend": 298.03,
+    "cpa": null,
+    "roas": null,
+    "reasons": [
+     "Gasto 298.03 ≥ 2.0× CPA objetivo (22.00) sin conversiones"
+    ],
+    "proposed_action": "Pausar y reasignar presupuesto al ganador del mismo ad set/campaña."
+   },
+   {
+    "name": "IMG_MECANISMO_A",
+    "campaign": "SALES_TEST_ES_CONCEPTOS_20261115",
+    "decision": "PAUSAR",
+    "spend": 266.21,
+    "cpa": 88.7367,
+    "roas": 0.6536,
+    "reasons": [
+     "CPA 88.74 > 1.5× CPA objetivo (22.00) tras gastar ≥ 3.0× CPA"
+    ],
+    "proposed_action": "Pausar y lanzar nueva iteración del concepto con otro hook."
+   },
+   {
+    "name": "VID_DOLOR_HOOK1",
+    "campaign": "SALES_SCALE_ES_GANADORES_20261101",
+    "decision": "ESCALAR",
+    "spend": 798.33,
+    "cpa": 14.5151,
+    "roas": 4.2714,
+    "reasons": [
+     "CPA 14.52 ≤ 0.8× CPA objetivo (22.00)",
+     "55 conversiones, frecuencia 1.90"
+    ],
+    "proposed_action": "Proponer +20% de presupuesto (espera ≥ 48 h entre subidas). Requiere aprobación."
+   },
+   {
+    "name": "VID_TESTIMONIO_RTG",
+    "campaign": "SALES_RTG_ES_WARM_20261020",
+    "decision": "ESCALAR",
+    "spend": 184.26,
+    "cpa": 16.7509,
+    "roas": 3.9401,
+    "reasons": [
+     "CPA 16.75 ≤ 0.8× CPA objetivo (22.00)",
+     "11 conversiones, frecuencia 5.10"
+    ],
+    "proposed_action": "Proponer +20% de presupuesto (espera ≥ 48 h entre subidas). Requiere aprobación."
+   },
+   {
+    "name": "UGC_PRUEBA_SOCIAL_V2",
+    "campaign": "SALES_SCALE_ES_GANADORES_20261101",
+    "decision": "ITERAR",
+    "spend": 637.16,
+    "cpa": 25.4864,
+    "roas": 2.3542,
+    "reasons": [
+     "Fatiga: Frecuencia 3.40 ≥ 3.0; CTR link -34% vs. periodo anterior; CPM +25%; CPA +167%; Hook rate -29%"
+    ],
+    "proposed_action": "Crear nuevas variaciones (hook/formato) del concepto; mantener activo hasta que la iteración supere al control."
+   },
+   {
+    "name": "VID_OBJECION_PRECIO",
+    "campaign": "SALES_TEST_ES_CONCEPTOS_20261115",
+    "decision": "ITERAR",
+    "spend": 298.78,
+    "cpa": 27.1618,
+    "roas": 2.2458,
+    "reasons": [
+     "Hook rate 22.0% < 25% (primeros 3 s)"
+    ],
+    "proposed_action": "Crear nuevas variaciones (hook/formato) del concepto; mantener activo hasta que la iteración supere al control."
+   }
+  ],
+  "alerts": [
+   {
+    "level": "critical",
+    "text": "«CAR_OFERTA_BF» gastó 298.03 sin conversiones"
+   },
+   {
+    "level": "serious",
+    "text": "Fatiga creativa en «UGC_PRUEBA_SOCIAL_V2»: Frecuencia 3.40 ≥ 3.0; CTR link -34% vs. periodo anterior; CPM +25%; CPA +167%; Hook rate -29%"
+   }
+  ],
+  "spend_at_risk": 564.24,
+  "note": "Las acciones de gasto (escalar, reactivar) son PROPUESTAS: requieren aprobación humana."
+ }
+}

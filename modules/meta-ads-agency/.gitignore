@@ -1,0 +1,12 @@
+.env
+.env.*
+config/account.json
+data/raw/
+reports/*.html
+reports/*.md
+reports/*.json
+!reports/.gitkeep
+__pycache__/
+*.pyc
+.venv/
+dist/

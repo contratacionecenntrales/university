@@ -1,0 +1,49 @@
+{
+  "_doc": "Copia este archivo a config/account.json (ignorado por git) y rellénalo. No pongas aquí el token: va en .env (META_ACCESS_TOKEN). gross_margin (0-1) habilita beneficio, POAS y CPA de equilibrio en las métricas avanzadas.",
+  "business_portfolio": "Nombre del portfolio comercial",
+  "ad_account_id": "act_0000000000",
+  "account_name": "Cuenta de ejemplo",
+  "currency": "EUR",
+  "timezone": "Europe/Madrid",
+  "page_id": "000000000000000",
+  "instagram_actor_id": "000000000000000",
+  "pixel_id": "000000000000000",
+  "conversion_event": "purchase",
+  "gross_margin": 0.6,
+  "kpi": {
+    "type": "CPA",
+    "target_cpa": 25.0,
+    "target_roas": 3.0,
+    "breakeven_roas": 1.8
+  },
+  "budget": {
+    "max_daily_account": 300.0,
+    "max_daily_per_adset": 100.0
+  },
+  "special_ad_categories": [],
+  "decision_rules_overrides": {},
+  "autopilot": {
+    "_doc": "Autopiloto diario. Apagado por defecto. auto_pause: pausar perdedores solo. auto_create_iterations: crear EN PAUSA nuevos copies sobre el asset de anuncios fatigados/ganadores. Nunca activa ni sube presupuesto.",
+    "enabled": false,
+    "auto_pause": false,
+    "auto_create_iterations": false,
+    "max_pauses_per_run": 3,
+    "max_iterations_per_run": 4,
+    "iterations_per_ad": 2,
+    "min_active_ads_per_adset": 1,
+    "max_data_age_days": 2,
+    "protect": [],
+    "pause_losing_test_adsets": true
+  },
+  "offer": {
+    "_doc": "Oferta para generar copies (ver templates/oferta-hormozi.json)",
+    "dream_outcome": "",
+    "avatar": "",
+    "timeframe": "",
+    "effort_removed": "",
+    "mechanism": "",
+    "proof": "",
+    "guarantee": "",
+    "lead_magnet": ""
+  }
+}

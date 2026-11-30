@@ -1,0 +1,22 @@
+{
+  "_doc": "Oferta según los marcos públicos de Alex Hormozi ($100M Offers / $100M Leads). Rellénala con datos REALES: el sistema nunca inventa pruebas, garantías ni regalos; si un campo está vacío, no genera hooks que lo necesiten. Puntuaciones 1-10 (time_delay y effort: 10 = mucho tiempo/esfuerzo para el cliente).",
+  "product": "Captación de pacientes para clínicas dentales",
+  "avatar": "dueños de clínicas dentales",
+  "avatar_short": "clínicas dentales",
+  "dream_outcome": "Llenar tu agenda con 30 pacientes nuevos al mes",
+  "goal_short": "30 pacientes nuevos al mes",
+  "timeframe": "en 30 días",
+  "effort_removed": "sin hacer llamadas en frío",
+  "pain": "tienes huecos en la agenda cada semana",
+  "old_way": "depender del boca a boca",
+  "mechanism": "Campañas con formulario cualificado y seguimiento por WhatsApp en menos de 5 minutos",
+  "proof": "",
+  "guarantee": "",
+  "bonuses": [],
+  "scarcity": "",
+  "lead_magnet": "Auditoría gratuita de captación",
+  "dream_outcome_score": 8,
+  "likelihood_score": 5,
+  "time_delay_score": 4,
+  "effort_score": 3
+}
