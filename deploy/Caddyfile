@@ -1,0 +1,21 @@
+# Proxy HTTPS automático (Let's Encrypt). Caddy renueva los certificados solo.
+{
+	email {$ACME_EMAIL}
+}
+
+# Plataforma SaaS (web comercial + app de las empresas)
+{$DOMAIN} {
+	encode zstd gzip
+	# Tiempo real (SSE): sin búfer
+	@stream path /api/stream
+	reverse_proxy @stream platform:3000 {
+		flush_interval -1
+	}
+	reverse_proxy platform:3000
+}
+
+# n8n (tus flujos y las plantillas de canales)
+{$N8N_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy n8n:5678
+}

@@ -1,7 +1,21 @@
-# Despliegue en VPS: app de agentes + n8n + Postgres con pgvector.
-# Si usas Supabase Cloud, elimina el servicio `db` y pon su cadena en DATABASE_URL.
-# Expón solo a través de un proxy con HTTPS (Caddy/Traefik/Nginx); no abras 5432 ni 5678 a internet.
+# Despliegue de producción en un VPS: plataforma SaaS + backend Python + n8n + PostgreSQL + HTTPS + copias.
+# 1) cp .env.prod.example .env  y rellénalo   2) docker compose up -d --build   (guía: docs/DESPLIEGUE.md)
+# Solo Caddy expone puertos (80/443). Nada más es accesible desde internet.
 services:
+  caddy:
+    image: caddy:2.10.2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?define DOMAIN en .env}
+      N8N_DOMAIN: ${N8N_DOMAIN:?define N8N_DOMAIN en .env}
+      ACME_EMAIL: ${ACME_EMAIL:?define ACME_EMAIL en .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [platform, n8n]
+
   db:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
@@ -12,64 +26,90 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/supabase_extras.sql:/docker-entrypoint-initdb.d/10-extras.sql:ro
+      - ./deploy/init-n8n-db.sql:/docker-entrypoint-initdb.d/20-n8n.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U agency"]
       interval: 10s
-      retries: 5
+      retries: 10
 
+  # Plataforma SaaS (Next.js): una base de datos, un esquema por empresa
+  platform:
+    build: ./office
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      STORAGE_DRIVER: postgres
+      DATABASE_URL: postgresql://agency:${POSTGRES_PASSWORD}@db:5432/agency
+      PUBLIC_URL: https://${DOMAIN}
+      META_ADS_SERVICE_URL: http://app:8000
+      META_ADS_SERVICE_KEY: ${API_KEY}
+    volumes:
+      - platform:/app/data
+    depends_on:
+      db: { condition: service_healthy }
+
+  # Backend Python (servicio interno de Meta Ads y agencia). No se expone a internet.
   app:
     build: .
     restart: unless-stopped
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://agency:${POSTGRES_PASSWORD}@db:5432/agency
+      META_ADS_REPORTS_DIR: /app/data/meta_ads
     volumes:
-      - ./config:/app/config:ro      # catálogo y políticas editables sin reconstruir
-      - quotes:/app/data
+      - ./config:/app/config:ro
+      - appdata:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 30s
+      retries: 5
     depends_on:
-      db:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:8000:8000"
-
-  # Plataforma SaaS (Next.js): web comercial, alta de empresas, oficina, Jarvis y facturación.
-  # Cada empresa en su propio esquema de PostgreSQL. Variables en office/.env (ver office/.env.example).
-  platform:
-    build: ./office
-    restart: unless-stopped
-    env_file: office/.env
-    environment:
-      STORAGE_DRIVER: postgres
-      DATABASE_URL: postgresql://agency:${POSTGRES_PASSWORD}@db:5432/agency
-      META_ADS_SERVICE_URL: http://app:8000   # servicio de Meta Ads interno (no se expone)
-      META_ADS_SERVICE_KEY: ${API_KEY}
-      ALLOW_PRIVATE_WEBHOOKS: "0"
-    volumes:
-      - platform:/app/data
-    depends_on:
-      db:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:3000:3000"
+      db: { condition: service_healthy }
 
   n8n:
-    image: n8nio/n8n:latest
+    image: n8nio/n8n:2.48.4
     restart: unless-stopped
     environment:
-      N8N_HOST: ${N8N_HOST:-localhost}
-      WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://localhost:5678/}
+      N8N_HOST: ${N8N_DOMAIN}
+      N8N_PROTOCOL: https
+      WEBHOOK_URL: https://${N8N_DOMAIN}/
+      N8N_PROXY_HOPS: "1"
+      N8N_LISTEN_ADDRESS: 0.0.0.0
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?define N8N_ENCRYPTION_KEY en .env}
+      N8N_DIAGNOSTICS_ENABLED: "false"
       GENERIC_TIMEZONE: Europe/Madrid
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: db
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: agency
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
       AGENCY_API_URL: http://app:8000
       AGENCY_API_KEY: ${API_KEY}
-      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
     volumes:
       - n8n:/home/node/.n8n
       - ./n8n:/workflows:ro
-    ports:
-      - "127.0.0.1:5678:5678"
+    depends_on:
+      db: { condition: service_healthy }
+
+  # Copias diarias de PostgreSQL con retención (por defecto 14 días) en ./backups
+  backup:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      db: { condition: service_healthy }
 
 volumes:
-  platform:
+  caddy_data:
+  caddy_config:
   pgdata:
-  quotes:
+  platform:
+  appdata:
   n8n:

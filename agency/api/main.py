@@ -202,6 +202,12 @@ def _meta(fn):
         raise HTTPException(422, str(e)) from None
 
 
+@app.get("/healthz")
+def healthz():
+    """Comprobación de salud para Docker (sin datos)."""
+    return {"ok": True}
+
+
 @app.get("/api/meta-ads/health", dependencies=[Depends(require_api_key)])
 def meta_health():
     return {"ok": True, "module": meta_ads.MODULE_DIR.exists()}

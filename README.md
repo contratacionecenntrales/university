@@ -21,6 +21,13 @@ marketing/auditorías y oficinas virtuales.
                PANEL (aprobaciones + KPIs + "Pregunta a Jarvis")  ·  n8n (cron, webhooks, IMAP)
 ```
 
+## Puesta en producción
+
+- **Despliegue paso a paso** (VPS + Docker + HTTPS + copias): [`docs/DESPLIEGUE.md`](docs/DESPLIEGUE.md).
+  `cp .env.prod.example .env` → rellenar → `docker compose up -d --build`.
+- **Plantillas de n8n por canal** (email, leads, enriquecimiento, calendario, voz y eventos de vuelta):
+  [`n8n/plantillas/README.md`](n8n/plantillas/README.md).
+
 ## Plataforma SaaS multiempresa — `office/`
 
 Producto listo para vender a empresas: web comercial, alta con prueba de 14 días, un espacio de datos

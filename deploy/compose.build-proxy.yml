@@ -1,0 +1,18 @@
+# SOLO para construir detrás de un proxy corporativo con certificado propio (no hace falta en un VPS normal):
+#   EXTRA_CA_FILE=/ruta/ca.crt docker compose -f docker-compose.yml -f deploy/compose.build-proxy.yml build
+services:
+  platform:
+    build:
+      context: ./office
+      network: host
+      args: { HTTPS_PROXY: "${HTTPS_PROXY:-}", HTTP_PROXY: "${HTTP_PROXY:-}", NO_PROXY: "${NO_PROXY:-}" }
+      secrets: [extra_ca]
+  app:
+    build:
+      context: .
+      network: host
+      args: { HTTPS_PROXY: "${HTTPS_PROXY:-}", HTTP_PROXY: "${HTTP_PROXY:-}", NO_PROXY: "${NO_PROXY:-}" }
+      secrets: [extra_ca]
+secrets:
+  extra_ca:
+    file: ${EXTRA_CA_FILE:-/dev/null}

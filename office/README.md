@@ -46,14 +46,12 @@ cp .env.example .env      # PLATFORM_SECRET (obligatoria), PLATFORM_ADMIN_EMAILS
 npm ci && npm run build && npm start   # http://localhost:3000
 ```
 
-En producción usa `STORAGE_DRIVER=postgres` y el `docker-compose.yml` de la raíz (plataforma + backend
-Python + Postgres + n8n detrás de un proxy HTTPS). Crea en Stripe los tres precios mensuales y el endpoint
+En producción sigue [`docs/DESPLIEGUE.md`](../docs/DESPLIEGUE.md): el `docker-compose.yml` de la raíz levanta
+plataforma + backend Python + Postgres + n8n + Caddy (HTTPS) + copias diarias. Crea en Stripe los tres precios mensuales y el endpoint
 del webhook con los eventos `checkout.session.completed`, `customer.subscription.*` e `invoice.payment_failed`.
 
 **Límites conocidos de esta versión:** un único proceso de servidor (los motores viven en memoria; para
-varias réplicas hace falta mover el bucle a un worker y la coordinación a la base de datos); los
-emails transaccionales (invitaciones, recuperación de contraseña) no se envían solos: el enlace de
-invitación se copia desde Ajustes → Equipo; la validación anti-SSRF comprueba la URL pero no la IP
+varias réplicas hace falta mover el bucle a un worker y la coordinación a la base de datos); la validación anti-SSRF comprueba la URL pero no la IP
 resuelta por DNS.
 
 ---
