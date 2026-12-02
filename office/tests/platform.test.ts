@@ -65,9 +65,9 @@ describe("alta y acceso", () => {
     const r = await owner(p);
     await expect(p.login({ email: r.user.email, password: "mala-1234567" }, { ip: "1.1.1.1" })).rejects.toMatchObject({ status: 401 });
     const ok = await p.login({ email: r.user.email, password: PW }, { ip: "1.1.1.2" });
-    expect(await p.session(ok.token)).not.toBeNull();
-    await p.logout(ok.token);
-    expect(await p.session(ok.token)).toBeNull();
+    expect(await p.session(ok.token!)).not.toBeNull();
+    await p.logout(ok.token!);
+    expect(await p.session(ok.token!)).toBeNull();
     for (let i = 0; i < 10; i++) await p.login({ email: r.user.email, password: "mala-1234567" }, { ip: "9.9.9.9" }).catch(() => undefined);
     await expect(p.login({ email: r.user.email, password: PW }, { ip: "9.9.9.9" })).rejects.toMatchObject({ status: 429 });
   });

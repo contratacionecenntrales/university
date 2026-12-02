@@ -60,6 +60,10 @@ export async function workspaceEngine(req: Request, perm: Permission): Promise<{
 export async function requireSuperAdmin(req: Request) {
   const s = await requireSession(req);
   if (!s.user.superAdmin) throw new PlatformError("No encontrado", 404);
+  // Recomendado en producción: la consola de la plataforma exige verificación en dos pasos
+  if (process.env.REQUIRE_ADMIN_2FA === "1" && !s.user.mfaEnabled) {
+    throw new PlatformError("Activa la verificación en dos pasos (Mi cuenta) para usar la consola de la plataforma", 403);
+  }
   return s;
 }
 

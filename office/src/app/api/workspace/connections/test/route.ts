@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { body, handle } from "@/lib/http";
+import { postWebhook } from "@/platform/egress";
 import { requireAccess } from "@/platform/http";
 import { getPlatform, PlatformError } from "@/platform/service";
 
@@ -43,12 +44,9 @@ export function POST(req: Request) {
       } else {
         const url = c[FIELDS[connector]];
         if (!url) throw new PlatformError("Sin URL configurada");
-        const res = await fetch(url, {
-          method: "POST", signal: AbortSignal.timeout(15_000),
-          headers: { "Content-Type": "application/json", "X-Connection-Test": "1", ...(c.outboundToken ? { Authorization: `Bearer ${c.outboundToken}` } : {}) },
-          body: JSON.stringify({ test: true, connector }),
-        });
-        if (!res.ok) throw new Error(`Respondió ${res.status}`);
+        const res = await postWebhook(url, { test: true, connector },
+          { "X-Connection-Test": "1", ...(c.outboundToken ? { Authorization: `Bearer ${c.outboundToken}` } : {}) }, 15_000);
+        if (res.status < 200 || res.status >= 300) throw new Error(`Respondió ${res.status}`);
       }
       return { ok: true, ms: Date.now() - started };
     } catch (e) {

@@ -11,6 +11,7 @@ import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { OfficeSnapshot } from "@/domain/types";
+import { currentStep, totpAt } from "@/platform/totp";
 
 import { ADMIN_EMAIL, startServer, STRIPE_WEBHOOK_SECRET, type Account, type TestServer } from "./server";
 
@@ -36,7 +37,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => hookServer.listen(0, "127.0.0.1", r));
   hookUrl = `http://127.0.0.1:${(hookServer.address() as AddressInfo).port}/hook`;
-  s = await startServer({ kind: "live", env: { ALLOW_HTTP_WEBHOOKS: "1", ALLOW_PRIVATE_WEBHOOKS: "1" } });
+  s = await startServer({ kind: "live", env: { ALLOW_HTTP_WEBHOOKS: "1", ALLOW_PRIVATE_WEBHOOKS: "1", WEBHOOK_RATE_PER_MIN: "30" } });
 });
 afterAll(async () => { await s?.stop(); hookServer?.close(); });
 
@@ -240,6 +241,45 @@ describe("emails de la plataforma", () => {
   });
 });
 
+describe("límite de webhooks entrantes", () => {
+  it("cada espacio tiene su propio límite por minuto (429 con Retry-After)", async () => {
+    const acc = await s.signup({ kind: "demo" });
+    const send = () => fetch(`${s.url}/api/webhooks/${acc.workspaceId}/events`, { method: "POST",
+      headers: { "content-type": "application/json", "x-webhook-secret": acc.webhookSecret }, body: JSON.stringify({ type: "unsubscribe", email: "nadie@nada.test" }) });
+    const codes: number[] = [];
+    for (let i = 0; i < 32; i++) codes.push((await send()).status);
+    expect(codes.slice(0, 30).every((c) => c !== 429)).toBe(true);
+    const last = await send();
+    expect(last.status).toBe(429);
+    expect(last.headers.get("retry-after")).toBe("60");
+    // Otro espacio no se ve afectado
+    expect((await fetch(`${s.url}/api/webhooks/${s.workspaceId}/events`, { method: "POST",
+      headers: { "content-type": "application/json", "x-webhook-secret": s.webhookSecret }, body: JSON.stringify({ type: "unsubscribe", email: "nadie@nada.test" }) })).status).not.toBe(429);
+  });
+});
+
+describe("verificación en dos pasos", () => {
+  it("API: activar con QR, login en dos pasos (sin cookie hasta el código) y sesiones", async () => {
+    const acc = await s.signup({ kind: "demo" });
+    const asA = as(acc);
+    const setup = await json<{ secret: string; qr: string }>(await asA("/api/auth/2fa", { method: "POST", json: { action: "setup" } }));
+    expect(setup.qr).toMatch(/^data:image\/png;base64,/);
+    const step = currentStep();
+    const en = await json<{ recoveryCodes: string[] }>(await asA("/api/auth/2fa", { method: "POST", json: { action: "enable", code: totpAt(setup.secret, step) } }));
+    expect(en.recoveryCodes).toHaveLength(10);
+    const l = await s.api("/api/auth/login", { method: "POST", json: { email: acc.email, password: acc.password }, cookie: "" });
+    expect(l.headers.getSetCookie().some((c) => c.startsWith("sid="))).toBe(false);
+    const { challenge } = await json<{ mfaRequired: boolean; challenge: string }>(l);
+    expect((await s.api("/api/auth/2fa/verify", { method: "POST", json: { challenge, code: "000000" }, cookie: "" })).status).toBe(401);
+    const v = await s.api("/api/auth/2fa/verify", { method: "POST", json: { challenge, code: totpAt(setup.secret, step + 1) }, cookie: "" });
+    expect(v.status).toBe(200);
+    expect(v.headers.getSetCookie().some((c) => c.startsWith("sid="))).toBe(true);
+    const sessions = await json<{ current: boolean }[]>(await asA("/api/auth/sessions"));
+    expect(sessions.length).toBe(2);
+    expect((await json<{ closed: number }>(await asA("/api/auth/sessions", { method: "DELETE", json: { others: true } }))).closed).toBe(1);
+  });
+});
+
 describe("navegador: alta completa", () => {
   let browser: Browser;
   beforeAll(async () => { browser = await chromium.launch(); });
@@ -297,6 +337,25 @@ describe("navegador: alta completa", () => {
     await page.getByLabel("Email de trabajo").fill("marta@clinica-norte.test");
     await page.getByLabel("Contraseña", { exact: true }).fill("otra-clave-segura-77");
     await page.getByRole("button", { name: "Entrar" }).click();
+    await page.waitForURL(/\/app/);
+    // Mi cuenta → activar la verificación en dos pasos → salir → entrar con código
+    await page.goto(`${s.url}/app/account`);
+    await page.getByRole("button", { name: "Activar" }).click();
+    const secret = (await page.getByTestId("mfa-secret").textContent())!.trim();
+    const st = currentStep();
+    await page.getByLabel("Código de verificación").fill(totpAt(secret, st));
+    await page.getByRole("button", { name: "Confirmar" }).click();
+    await expect.poll(() => page.getByTestId("recovery-codes").isVisible()).toBe(true);
+    await page.getByRole("button", { name: "Ya los he guardado" }).click();
+    await expect.poll(() => page.getByTestId("mfa-on").isVisible()).toBe(true);
+    await page.goto(`${s.url}/app`);
+    await page.getByRole("button", { name: "Salir" }).click();
+    await page.waitForURL(/\/login/);
+    await page.getByLabel("Email de trabajo").fill("marta@clinica-norte.test");
+    await page.getByLabel("Contraseña", { exact: true }).fill("otra-clave-segura-77");
+    await page.getByRole("button", { name: "Entrar" }).click();
+    await page.getByLabel("Código de verificación").fill(totpAt(secret, st + 1));
+    await page.getByRole("button", { name: "Verificar" }).click();
     await page.waitForURL(/\/app/);
     expect(errors).toEqual([]);
     await ctx.close();

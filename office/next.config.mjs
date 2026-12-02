@@ -13,7 +13,7 @@ const securityHeaders = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ["pg", "nodemailer"],
+  serverExternalPackages: ["pg", "nodemailer", "qrcode"],
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

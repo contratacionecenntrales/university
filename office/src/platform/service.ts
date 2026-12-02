@@ -2,7 +2,10 @@
 import type { WorkspaceCredentials } from "@/connectors";
 
 import { DUMMY_HASH, decryptJson, encryptJson, hashPassword, mask, newId, newToken, passwordProblem, safeEqual, sha256, verifyPassword } from "./crypto";
+import { isPrivateHost } from "./egress";
+import { newTotpSecret, otpauthUrl, recoveryCodes, verifyTotp } from "./totp";
 import { PLANS, TRIAL_DAYS, workspaceUsable } from "./plans";
+export { isPrivateHost } from "./egress";
 import { PlatformStore } from "./store";
 import {
   ROLE_PERMISSIONS, publicUser, type AuditEntry, type Invite, type Membership, type Permission, type PlanId, type PlatformData,
@@ -61,6 +64,7 @@ export class Platform {
   private loginLimiter = new RateLimiter(10, 15 * 60_000);
   private signupLimiter = new RateLimiter(20, 60 * 60_000);
   private mailLimiter = new RateLimiter(5, 60 * 60_000);
+  private mfaLimiter = new RateLimiter(6, 10 * 60_000);
 
   constructor(store = new PlatformStore()) { this.store = store; }
 
@@ -108,14 +112,107 @@ export class Platform {
     if (!user || !ok) throw new PlatformError("Email o contraseña incorrectos", 401);
     if (user.disabled) throw new PlatformError("Cuenta desactivada. Contacta con soporte.", 403);
     this.loginLimiter.reset(key);
+    // Con verificación en dos pasos: aún no hay sesión, solo un reto de 5 minutos para el segundo factor
+    if (user.mfa) {
+      const challenge = await this.store.mutate((d) => createTokenIn(d, user.id, "mfa", 5 / 60));
+      return { user: null, token: null, mfaRequired: true as const, challenge };
+    }
+    return this.openSession(user.id, meta);
+  }
+
+  /** Segundo paso del login: código de la app o código de recuperación. */
+  async completeMfa(challenge: string, code: string, meta: RequestMeta = {}) {
+    if (!challenge || challenge.length > 200) throw new PlatformError("El inicio de sesión ha caducado: vuelve a empezar", 401);
+    if (!this.mfaLimiter.hit(`mfa:${sha256(challenge)}`) || !this.mfaLimiter.hit(`mfa-ip:${meta.ip ?? "?"}`)) {
+      throw new PlatformError("Demasiados intentos. Vuelve a iniciar sesión dentro de unos minutos.", 429);
+    }
+    const userId = await this.store.mutate((d) => {
+      const id = sha256(challenge);
+      const t = (d.tokens ?? []).find((x) => x.id === id && x.kind === "mfa" && !x.usedAt && new Date(x.expiresAt) > new Date());
+      if (!t) throw new PlatformError("El inicio de sesión ha caducado: vuelve a empezar", 401);
+      const u = d.users.find((x) => x.id === t.userId);
+      if (!u?.mfa || u.disabled) throw new PlatformError("El inicio de sesión ha caducado: vuelve a empezar", 401);
+      if (!checkMfaIn(u, code)) {
+        audit(d, { workspaceId: null, userId: u.id, action: "auth.mfa_failed", ip: meta.ip });
+        throw new PlatformError("Código incorrecto", 401);
+      }
+      t.usedAt = nowIso();
+      return u.id;
+    });
+    return this.openSession(userId, meta);
+  }
+
+  private openSession(userId: string, meta: RequestMeta) {
     return this.store.mutate((d) => {
+      const user = { id: userId };
       const u = d.users.find((x) => x.id === user.id)!;
       u.lastLoginAt = nowIso();
       if (isSuperAdminEmail(u.email)) u.superAdmin = true;
       const ws = d.memberships.find((m) => m.userId === u.id)?.workspaceId ?? null;
       const token = createSessionIn(d, u.id, ws, meta);
-      audit(d, { workspaceId: ws, userId: u.id, action: "auth.login", ip: meta.ip });
-      return { user: publicUser(u), token };
+      audit(d, { workspaceId: ws, userId: u.id, action: "auth.login", ip: meta.ip, detail: { mfa: !!u.mfa } });
+      return { user: publicUser(u), token, mfaRequired: false as const, challenge: null };
+    });
+  }
+
+  // ================================================================ verificación en dos pasos y sesiones
+
+  /** Empieza el alta de 2FA: secreto nuevo (pendiente de confirmar) y URL otpauth para el QR. */
+  async mfaSetup(userId: string, issuer: string) {
+    return this.store.mutate((d) => {
+      const u = d.users.find((x) => x.id === userId)!;
+      if (u.mfa) throw new PlatformError("La verificación en dos pasos ya está activada", 409);
+      const secret = newTotpSecret();
+      u.mfaPending = encryptJson(secret);
+      return { secret, url: otpauthUrl(secret, u.email, issuer) };
+    });
+  }
+
+  /** Confirma el alta con un código de la app. Devuelve los códigos de recuperación (solo se muestran una vez). */
+  async mfaEnable(userId: string, code: string) {
+    return this.store.mutate((d) => {
+      const u = d.users.find((x) => x.id === userId)!;
+      if (u.mfa) throw new PlatformError("La verificación en dos pasos ya está activada", 409);
+      if (!u.mfaPending) throw new PlatformError("Empieza de nuevo la activación", 400);
+      const secret = decryptJson<string>(u.mfaPending);
+      const step = verifyTotp(secret, code);
+      if (step === null) throw new PlatformError("Código incorrecto: comprueba la hora del móvil y vuelve a probar", 400);
+      const codes = recoveryCodes();
+      u.mfa = { secret: encryptJson(secret), enabledAt: nowIso(), recovery: codes.map((c) => sha256(c)), lastStep: step };
+      u.mfaPending = null;
+      audit(d, { workspaceId: null, userId, action: "auth.mfa_enabled" });
+      return { recoveryCodes: codes };
+    });
+  }
+
+  async mfaDisable(userId: string, password: string, code: string) {
+    const user = await this.store.read((d) => d.users.find((x) => x.id === userId)!);
+    if (!(await verifyPassword(password, user.passwordHash))) throw new PlatformError("La contraseña no es correcta", 401);
+    await this.store.mutate((d) => {
+      const u = d.users.find((x) => x.id === userId)!;
+      if (!u.mfa) return;
+      if (!checkMfaIn(u, code)) throw new PlatformError("Código incorrecto", 401);
+      u.mfa = null;
+      audit(d, { workspaceId: null, userId, action: "auth.mfa_disabled" });
+    });
+  }
+
+  async sessionsOf(userId: string, currentId: string) {
+    return this.store.read((d) => d.sessions.filter((s) => s.userId === userId && new Date(s.expiresAt) > new Date())
+      .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
+      .map((s) => ({ id: s.id.slice(0, 16), createdAt: s.createdAt, lastSeenAt: s.lastSeenAt, ip: s.ip, userAgent: s.userAgent, current: s.id === currentId })));
+  }
+
+  /** Cierra una sesión (por su id corto) o todas menos la actual. */
+  async revokeSessions(userId: string, currentId: string, which: { id?: string; others?: boolean }) {
+    return this.store.mutate((d) => {
+      const before = d.sessions.length;
+      d.sessions = d.sessions.filter((s) => s.userId !== userId || s.id === currentId
+        || (which.id ? !s.id.startsWith(which.id) : !which.others));
+      const closed = before - d.sessions.length;
+      if (which.id && !closed) throw new PlatformError("Sesión no encontrada", 404);
+      audit(d, { workspaceId: null, userId, action: "auth.sessions_revoked", detail: { closed } });
+      return closed;
     });
   }
 
@@ -645,7 +742,24 @@ function acceptInviteIn(d: PlatformData, token: string, user: User): Workspace {
   return w;
 }
 
-function createTokenIn(d: PlatformData, userId: string, kind: "verify" | "reset", hours: number): string {
+/** Comprueba un código TOTP o de recuperación (que se consume). Dentro de mutate. */
+function checkMfaIn(u: User, code: string): boolean {
+  if (!u.mfa) return false;
+  const c = code.trim().toLowerCase();
+  if (/^[a-z0-9]{4}-[a-z0-9]{4}$/.test(c)) {
+    const h = sha256(c);
+    const i = u.mfa.recovery.indexOf(h);
+    if (i < 0) return false;
+    u.mfa.recovery.splice(i, 1);
+    return true;
+  }
+  const step = verifyTotp(decryptJson<string>(u.mfa.secret), c, u.mfa.lastStep);
+  if (step === null) return false;
+  u.mfa.lastStep = step; // un código no se puede reutilizar
+  return true;
+}
+
+function createTokenIn(d: PlatformData, userId: string, kind: "verify" | "reset" | "mfa", hours: number): string {
   const token = newToken();
   const now = Date.now();
   d.tokens ??= [];
@@ -656,7 +770,7 @@ function createTokenIn(d: PlatformData, userId: string, kind: "verify" | "reset"
 }
 
 /** Marca un token como usado si es válido (un solo uso). */
-function useTokenIn(d: PlatformData, token: string, kind: "verify" | "reset") {
+function useTokenIn(d: PlatformData, token: string, kind: "verify" | "reset" | "mfa") {
   const id = sha256(token);
   const t = (d.tokens ?? []).find((x) => x.id === id && x.kind === kind);
   if (!t || t.usedAt || new Date(t.expiresAt) < new Date()) return null;
@@ -694,18 +808,6 @@ export function validUrl(v: string, field: string): string {
   return u.toString();
 }
 
-export function isPrivateHost(hostname: string): boolean {
-  const h = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
-  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-  }
-  if (h.includes(":")) return h === "::1" || h === "::" || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80") || h.startsWith("::ffff:");
-  return false;
-}
 
 // ------------------------------------------------------------------ instancia única
 

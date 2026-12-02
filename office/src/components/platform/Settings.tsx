@@ -356,13 +356,8 @@ function SecurityTab({ me }: { me: Me }) {
   };
   return (
     <>
-      <Card title="Tu contraseña">
-        <div className="flex flex-wrap gap-2">
-          <input aria-label="Contraseña actual" type="password" className={`${inputCls} max-w-xs`} value={current} onChange={(e) => setCurrent(e.target.value)} placeholder="Actual" autoComplete="current-password" />
-          <input aria-label="Contraseña nueva" type="password" className={`${inputCls} max-w-xs`} value={next} onChange={(e) => setNext(e.target.value)} placeholder="Nueva (10+ caracteres)" autoComplete="new-password" />
-          <Button onClick={() => void changePw()}>Cambiar</Button>
-        </div>
-        <Notice msg={msg} />
+      <Card title="Tu cuenta" desc="Contraseña, verificación en dos pasos y sesiones abiertas.">
+        <a className="text-sm font-semibold text-accent underline" href="/app/account">Ir a Mi cuenta</a>
       </Card>
       <Card title="Auditoría" desc="Quién hizo qué en este espacio.">
         <ul className="max-h-80 space-y-1 overflow-auto text-xs">

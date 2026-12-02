@@ -161,10 +161,10 @@ describe("flujos de cuenta", () => {
     await expect(p.resetPassword(req!.token, "corta")).rejects.toThrow(/10 caracteres/);
     await p.resetPassword(req!.token, "nueva-clave-segura-2");
     expect(await p.session(r.token)).toBeNull();
-    expect(await p.session(other.token)).toBeNull();
+    expect(await p.session(other.token!)).toBeNull();
     await expect(p.resetPassword(req!.token, "otra-clave-segura-3")).rejects.toThrow(/no es válido/);
     await expect(p.login({ email: r.user.email, password: PW }, { ip: "4.4.4.4" })).rejects.toMatchObject({ status: 401 });
-    expect((await p.login({ email: r.user.email, password: "nueva-clave-segura-2" }, { ip: "4.4.4.5" })).user.emailVerified).toBe(true);
+    expect((await p.login({ email: r.user.email, password: "nueva-clave-segura-2" }, { ip: "4.4.4.5" })).user!.emailVerified).toBe(true);
   });
 
   it("recuperación: email inexistente no revela nada; un enlace nuevo anula el anterior; límite silencioso", async () => {

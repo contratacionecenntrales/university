@@ -17,6 +17,8 @@ export function AuthForm({ mode, next, invite }: { mode: Mode; next?: string; in
   const [kind, setKind] = useState<"live" | "demo">("live");
   const [terms, setTerms] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
   const [err, setErr] = useState<string | null>(null);
 
   const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : "/app";
@@ -26,7 +28,12 @@ export function AuthForm({ mode, next, invite }: { mode: Mode; next?: string; in
     setBusy(true); setErr(null);
     try {
       if (mode === "login") {
-        await postJson("/api/auth/login", "POST", { email, password });
+        if (challenge) {
+          await postJson("/api/auth/2fa/verify", "POST", { challenge, code: mfaCode });
+        } else {
+          const r = await postJson<{ mfaRequired?: boolean; challenge?: string }>("/api/auth/login", "POST", { email, password });
+          if (r.mfaRequired && r.challenge) { setChallenge(r.challenge); setBusy(false); return; }
+        }
         if (invite) await postJson(`/api/invites/${invite.token}`, "POST");
         location.href = invite ? "/app" : safeNext;
       } else {
@@ -44,6 +51,14 @@ export function AuthForm({ mode, next, invite }: { mode: Mode; next?: string; in
 
   return (
     <form onSubmit={(e) => void submit(e)} className="space-y-4" noValidate>
+      {challenge && (
+        <div className="space-y-2">
+          <label className="block space-y-1 text-sm"><span>Código de verificación</span>
+            <input className={inputCls} value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" autoFocus /></label>
+          <p className="text-xs text-muted">Escribe el código de 6 dígitos de tu app de autenticación o uno de tus códigos de recuperación.</p>
+        </div>
+      )}
+      <div className={challenge ? "hidden" : "space-y-4"}>
       {invite && <p className="rounded-lg border border-accent/40 bg-accent/10 p-3 text-sm">Te han invitado a <b>{invite.workspaceName}</b>.</p>}
       {mode === "signup" && (
         <label className="block space-y-1 text-sm"><span>Tu nombre</span>
@@ -85,9 +100,10 @@ export function AuthForm({ mode, next, invite }: { mode: Mode; next?: string; in
           <span>Acepto los <Link className="underline" href="/legal/terminos" target="_blank">términos del servicio</Link> y la <Link className="underline" href="/legal/privacidad" target="_blank">política de privacidad</Link>.</span>
         </label>
       )}
+      </div>
       {err && <p className="rounded-lg border border-paused/40 bg-paused/10 p-2 text-sm text-paused" role="alert">{err}</p>}
       <button type="submit" disabled={busy} className="w-full rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50">
-        {busy ? "Un momento…" : mode === "login" ? "Entrar" : invite ? "Unirme al equipo" : "Crear cuenta"}
+        {busy ? "Un momento…" : challenge ? "Verificar" : mode === "login" ? "Entrar" : invite ? "Unirme al equipo" : "Crear cuenta"}
       </button>
       <p className="text-center text-sm text-muted">
         {mode === "login"

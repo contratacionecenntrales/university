@@ -28,13 +28,17 @@ export interface User {
   disabled: boolean;
   /** Fecha de verificación del email (null = sin verificar). */
   emailVerifiedAt?: string | null;
+  /** Verificación en dos pasos (TOTP): secreto cifrado, códigos de recuperación (sha256) y último paso usado. */
+  mfa?: { secret: string; enabledAt: string; recovery: string[]; lastStep: number | null } | null;
+  /** Alta de 2FA en curso (secreto cifrado aún sin confirmar). */
+  mfaPending?: string | null;
 }
 
 /** Tokens de un solo uso (verificar email, restablecer contraseña). Se guarda solo su sha256. */
 export interface OneTimeToken {
   id: string;
   userId: string;
-  kind: "verify" | "reset";
+  kind: "verify" | "reset" | "mfa";
   createdAt: string;
   expiresAt: string;
   usedAt: string | null;
@@ -122,5 +126,5 @@ export function emptyPlatform(): PlatformData {
 }
 
 /** Vista pública de un usuario (nunca incluye el hash de la contraseña). */
-export type PublicUser = Pick<User, "id" | "email" | "name" | "superAdmin"> & { emailVerified: boolean };
-export const publicUser = (u: User): PublicUser => ({ id: u.id, email: u.email, name: u.name, superAdmin: u.superAdmin, emailVerified: !!u.emailVerifiedAt });
+export type PublicUser = Pick<User, "id" | "email" | "name" | "superAdmin"> & { emailVerified: boolean; mfaEnabled: boolean };
+export const publicUser = (u: User): PublicUser => ({ id: u.id, email: u.email, name: u.name, superAdmin: u.superAdmin, emailVerified: !!u.emailVerifiedAt, mfaEnabled: !!u.mfa });

@@ -3,6 +3,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 
+import { postWebhook } from "@/platform/egress";
+
 import type {
   CalendarConnector, CallResult, CrmConnector, EnrichmentConnector, LeadSourceConnector, LlmConnector, LlmRequest,
   MessagingConnector, MetaAdsAnalysis, MetaAdsBrief, MetaAdsCampaignRequest, MetaAdsConnector, MetaAdsCreateResult, MetaAdsPlan, RawLead, VoiceConnector,
@@ -65,15 +67,9 @@ const BookSchema = z.object({ booked: z.boolean().optional(), slot: z.string().n
 async function postJson<T>(url: string, body: unknown, workspaceToken?: string): Promise<T> {
   // Token del espacio de trabajo o, en instalaciones de una sola empresa, WEBHOOK_TOKEN (se lee en cada llamada)
   const token = workspaceToken ?? process.env.WEBHOOK_TOKEN;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!res.ok) throw new Error(`Webhook ${host(url)} respondió ${res.status}`);
-  const text = await res.text();
-  return (text ? JSON.parse(text) : {}) as T;
+  const res = await postWebhook(url, body, token ? { Authorization: `Bearer ${token}` } : {});
+  if (res.status < 200 || res.status >= 300) throw new Error(`Webhook ${host(url)} respondió ${res.status}`);
+  return (res.text ? JSON.parse(res.text) : {}) as T;
 }
 
 

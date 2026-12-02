@@ -74,7 +74,7 @@ export function PlatformBar({ me, active = "office" }: { me: Me; active?: "offic
           <Link href="/app/jarvis" className="rounded-lg px-2.5 py-1 hover:bg-panel-2">Jarvis</Link>
           {can("configure") || can("billing") ? <Link href="/app/settings" className={`rounded-lg px-2.5 py-1 hover:bg-panel-2 ${active === "settings" ? "text-accent" : ""}`}>Ajustes</Link> : null}
           {me.user.superAdmin && <Link href="/admin" className={`rounded-lg px-2.5 py-1 hover:bg-panel-2 ${active === "admin" ? "text-accent" : ""}`}>Plataforma</Link>}
-          <span className="hidden px-2 text-xs text-muted sm:inline" title={me.user.email}>{me.user.name}</span>
+          <Link href="/app/account" className="rounded-lg px-2.5 py-1 text-xs text-muted hover:bg-panel-2" title={me.user.email}>{me.user.name}{me.user.mfaEnabled ? "" : " · Mi cuenta"}</Link>
           <Button onClick={() => void logout()}>Salir</Button>
         </nav>
       </div>
