@@ -344,6 +344,16 @@ export class Platform {
     });
   }
 
+  /** Marca un informe semanal como enviado; devuelve false si ya se envió (una vez por informe). */
+  async claimReport(workspaceId: string, reportId: string): Promise<boolean> {
+    return this.store.mutate((d) => {
+      const w = d.workspaces.find((x) => x.id === workspaceId);
+      if (!w || (w.notices ??= {}).lastReportId === reportId) return false;
+      w.notices.lastReportId = reportId;
+      return true;
+    });
+  }
+
   async markNotice(workspaceId: string, key: "paymentFailedAt") {
     await this.store.mutate((d) => {
       const w = d.workspaces.find((x) => x.id === workspaceId);

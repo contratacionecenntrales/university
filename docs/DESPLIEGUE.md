@@ -36,7 +36,7 @@ Rellena como mínimo:
 |---|---|
 | `DOMAIN`, `N8N_DOMAIN`, `ACME_EMAIL` | Tus dominios y un email para Let's Encrypt |
 | `POSTGRES_PASSWORD`, `PLATFORM_SECRET`, `N8N_ENCRYPTION_KEY`, `API_KEY`, `OPTOUT_SECRET` | Claves aleatorias: `openssl rand -hex 32`. **Guárdalas en un gestor de contraseñas y no las cambies después** (cifran datos). |
-| `PLATFORM_ADMIN_EMAILS` | Tu email (acceso a `/admin`) |
+| `PLATFORM_ADMIN_EMAILS` | Tu email (acceso a `/admin`). Con `REQUIRE_ADMIN_2FA=1` la consola exige verificación en dos pasos (actívala en «Mi cuenta»). |
 | `PLATFORM_ANTHROPIC_API_KEY` | Clave de Claude de la plataforma (pon un límite de gasto en la consola de Anthropic) |
 | `EMAIL_PROVIDER`, `EMAIL_FROM`, `RESEND_API_KEY` | Emails de la plataforma (o `smtp` con `SMTP_*`) |
 | `STRIPE_*` | Ver paso 5 |
@@ -123,5 +123,6 @@ docker compose up -d --build
 
 - Un único servidor: los agentes de cada empresa trabajan en el proceso de la plataforma. Para crecer
   en horizontal hace falta separar el trabajo en un proceso aparte (siguiente fase).
-- La comprobación anti-SSRF de las URLs de las empresas valida la dirección escrita, no la IP a la que
-  resuelve el DNS.
+- Las llamadas a los webhooks de las empresas validan la IP resuelta al conectar (anti-SSRF). Si tu n8n
+  está en una red privada junto a la plataforma, define `ALLOW_PRIVATE_WEBHOOKS=1`.
+- Los webhooks entrantes tienen un límite por empresa (`WEBHOOK_RATE_PER_MIN`, 600 por defecto).

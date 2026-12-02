@@ -68,11 +68,12 @@ function CompanyTab({ me }: { me: Me }) {
   const [sector, setSector] = useState(w.profile.sector ?? "");
   const [website, setWebsite] = useState(w.profile.website ?? "");
   const [sources, setSources] = useState((w.profile.leadSources ?? []).join(", "));
+  const [weekly, setWeekly] = useState(w.profile.weeklyEmail !== false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const save = async () => {
     setMsg(null);
     try {
-      await postJson("/api/workspace", "PATCH", { name, profile: { sector, website, leadSources: sources.split(",").map((s) => s.trim()).filter(Boolean) } });
+      await postJson("/api/workspace", "PATCH", { name, profile: { sector, website, weeklyEmail: weekly, leadSources: sources.split(",").map((s) => s.trim()).filter(Boolean) } });
       setMsg({ ok: true, text: "Guardado" });
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   };
@@ -85,6 +86,7 @@ function CompanyTab({ me }: { me: Me }) {
         <label className="space-y-1 text-sm"><span>Fuentes de leads (separadas por comas)</span><input className={inputCls} value={sources} onChange={(e) => setSources(e.target.value)} placeholder="google-places, formulario-web" />
           <span className="block text-xs text-muted">El Prospector pide leads de cada fuente a tu webhook de fuentes.</span></label>
       </div>
+      {w.kind === "live" && <label className="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" checked={weekly} onChange={(e) => setWeekly(e.target.checked)} /> Enviar el informe semanal por email a los propietarios</label>}
       <div className="mt-4"><Button variant="primary" onClick={() => void save()}>Guardar</Button></div>
       <Notice msg={msg} />
     </Card>
@@ -298,14 +300,19 @@ function TeamTab({ me }: { me: Me }) {
 
 // ------------------------------------------------------------------ facturación
 
+interface UsageData { current: { month: string; costUsd: number; sends: number; calls: number; leads: number; meetings: number } | null; limits: { monthlyCostUsd: number | null } }
+
 function BillingTab({ me }: { me: Me }) {
   const w = me.current!;
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [usage, setUsage] = useState<UsageData | null>(null);
+  useEffect(() => { void fetch("/api/workspace/usage", { cache: "no-store" }).then((r) => r.json()).then((u: UsageData) => u?.current && setUsage(u)); }, []);
   const go = async (url: string, body?: unknown) => {
     setMsg(null);
     try { location.href = (await postJson<{ url: string }>(url, "POST", body)).url; } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   };
   if (w.kind === "demo") return <Card title="Facturación" desc="Los espacios de demostración son gratuitos e ilimitados." ><span /></Card>;
+  const bar = (v: number, max: number | null) => max ? Math.min(100, Math.round((v / max) * 100)) : 0;
   const status = { trialing: "En prueba", active: "Activa", past_due: "Pago pendiente", canceled: "Cancelada" }[w.status];
   return (
     <>
@@ -317,6 +324,20 @@ function BillingTab({ me }: { me: Me }) {
         {w.billing.stripeCustomerId && <div className="mt-3"><Button onClick={() => void go("/api/billing/portal")}>Gestionar pago y facturas</Button></div>}
         <Notice msg={msg} />
       </Card>
+      {usage?.current && (
+        <Card title={`Uso de ${new Date(usage.current.month + "-01").toLocaleDateString("es-ES", { month: "long", year: "numeric" })}`} desc="Se reinicia cada mes.">
+          <div className="grid gap-3 sm:grid-cols-2" data-testid="usage">
+            <div className="text-sm">
+              <div className="flex justify-between"><span>IA incluida</span><span className="tabular-nums">{usage.current.costUsd.toFixed(2)} $ {usage.limits.monthlyCostUsd ? `de ${usage.limits.monthlyCostUsd} $` : "(clave propia: sin límite)"}</span></div>
+              {usage.limits.monthlyCostUsd ? <div className="mt-1 h-2 rounded-full bg-line"><div className={`h-2 rounded-full ${bar(usage.current.costUsd, usage.limits.monthlyCostUsd) >= 80 ? "bg-needs" : "bg-accent"}`} style={{ width: `${bar(usage.current.costUsd, usage.limits.monthlyCostUsd)}%` }} /></div> : null}
+            </div>
+            <ul className="grid grid-cols-2 gap-1 text-sm tabular-nums">
+              <li>{usage.current.sends} envíos</li><li>{usage.current.calls} llamadas</li>
+              <li>{usage.current.leads} leads nuevos</li><li>{usage.current.meetings} reuniones</li>
+            </ul>
+          </div>
+        </Card>
+      )}
       <div className="grid gap-4 md:grid-cols-3">
         {Object.values(PLANS).map((p) => (
           <div key={p.id} className={`rounded-2xl border p-5 ${p.id === w.plan ? "border-accent bg-accent/5" : "border-line bg-panel"}`}>

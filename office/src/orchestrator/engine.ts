@@ -12,6 +12,7 @@ import { createRng, type Rng, uid } from "@/lib/sim";
 import { applyCallOutcome, registerReply } from "@/agents/behaviors";
 import { countFunnel, createDecision, pauseAgent, resumeAgent, type TickCtx } from "./context";
 import { churnClient } from "./money";
+import { track } from "./usage";
 import { DecisionError, resolveDecision } from "./decisions";
 import { buildSnapshot } from "./snapshot";
 import { runTick } from "./tick";
@@ -22,7 +23,7 @@ export class Engine {
   readonly store: Store;
   connectors: Connectors;
   /** Límites del plan del espacio de trabajo (los fija la plataforma). */
-  limits: { maxDailySends: number | null } = { maxDailySends: null };
+  limits: { maxDailySends: number | null; monthlyCostUsd: number | null } = { maxDailySends: null, monthlyCostUsd: null };
   readonly mode: "simulation" | "live";
   private rng: Rng;
   private clock: () => Date;
@@ -88,7 +89,7 @@ export class Engine {
     if (this.ticking) return { ran: false, tick: await this.store.read((d) => d.counters.tick) };
     this.ticking = true;
     try {
-      const t = await this.store.mutate(async (d) => (await runTick(d, { rng: this.rng, connectors: this.connectors, mode: this.mode, now: this.clock() })).tick);
+      const t = await this.store.mutate(async (d) => (await runTick(d, { rng: this.rng, connectors: this.connectors, mode: this.mode, now: this.clock(), limits: this.limits })).tick);
       await this.broadcast();
       return { ran: true, tick: t };
     } finally {
@@ -271,6 +272,7 @@ export class Engine {
           createdAt: now, updatedAt: now,
         };
         d.leads.push(lead);
+        track(d, "leads", 1, this.clock().toISOString());
         if (r.inbound) d.counters.money.inbound += 1;
         created++;
       }

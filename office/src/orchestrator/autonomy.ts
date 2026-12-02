@@ -4,6 +4,8 @@ import { RISK_ORDER, type LeadStage } from "@/domain/types";
 import { dayKey, emit, resumeAgent, type TickCtx } from "./context";
 import { resolveDecision } from "./decisions";
 import { onNewDay } from "./growth";
+import { usage } from "./usage";
+import { uid } from "@/lib/sim";
 
 const SPENDING_AGENTS = ["copywriter", "sequencer", "messenger", "caller", "enricher", "prospector"];
 const TERMINAL = new Set<LeadStage>(["won", "lost", "disqualified", "unsubscribed"]);
@@ -43,6 +45,31 @@ export function runAutonomy(ctx: TickCtx): void {
         a.pausedReason = `Presupuesto diario agotado (${p.dailyBudgetUsd} $)`;
       }
     }
+  }
+
+  // 2b) Límite mensual de IA del plan (solo con la IA incluida de la plataforma): aviso al 80 %, pausa al 100 %
+  const cap = ctx.limits?.monthlyCostUsd ?? null;
+  const u = usage(d, ctx.now);
+  const CAP_REASON = "Límite mensual de IA del plan";
+  if (cap !== null && cap > 0) {
+    if (!u.warned80 && u.costUsd >= cap * 0.8 && u.costUsd < cap) {
+      u.warned80 = true;
+      emit(ctx, { agentId: "director", type: "anomaly", message: `Uso de IA al ${Math.round((u.costUsd / cap) * 100)} % del límite mensual del plan (${cap} $)` });
+      d.jarvis.messages.push({ id: uid("jmsg"), role: "jarvis", text: `Aviso: este mes habéis usado el ${Math.round((u.costUsd / cap) * 100)} % de la IA incluida en el plan. Al llegar al 100 % pausaré a los agentes que generan coste hasta el mes que viene o hasta que amplíes el plan.`, at: ctx.now });
+    }
+    if (u.costUsd >= cap) {
+      if (!u.capped) emit(ctx, { agentId: "director", type: "anomaly", message: `${CAP_REASON} alcanzado (${cap} $): agentes de coste en pausa` });
+      u.capped = true;
+      for (const id of SPENDING_AGENTS) {
+        const a = d.agents.find((x) => x.id === id);
+        if (a && !a.pausedBy) { a.pausedBy = "autonomy"; a.pausedReason = `${CAP_REASON} (${cap} $): amplía el plan o espera al mes que viene`; }
+      }
+    }
+  }
+  // Mes nuevo o plan ampliado: se reanudan los agentes pausados por el límite mensual
+  if ((cap === null || u.costUsd < cap) && d.agents.some((a) => a.pausedBy === "autonomy" && a.pausedReason?.startsWith(CAP_REASON))) {
+    u.capped = false;
+    for (const a of d.agents) if (a.pausedBy === "autonomy" && a.pausedReason?.startsWith(CAP_REASON)) resumeAgent(d, a.id);
   }
 
   // 3) Auto-resolución de decisiones de bajo riesgo tras el periodo de gracia

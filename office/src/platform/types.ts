@@ -58,11 +58,11 @@ export interface Workspace {
   createdBy: string;
   /** Secreto de los webhooks entrantes de este espacio (cabecera x-webhook-secret). */
   webhookSecret: string;
-  profile: { sector?: string; website?: string; country?: string; leadSources?: string[] };
+  profile: { sector?: string; website?: string; country?: string; leadSources?: string[]; weeklyEmail?: boolean };
   onboardingDone: boolean;
   billing: { stripeCustomerId?: string; stripeSubscriptionId?: string; currentPeriodEnd?: string | null };
   /** Avisos por email ya enviados (para no repetirlos). */
-  notices?: { trialEndingAt?: string; trialEndedAt?: string; paymentFailedAt?: string };
+  notices?: { trialEndingAt?: string; trialEndedAt?: string; paymentFailedAt?: string; lastReportId?: string };
 }
 
 export interface Membership {

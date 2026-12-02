@@ -241,6 +241,20 @@ describe("emails de la plataforma", () => {
   });
 });
 
+describe("uso del mes", () => {
+  it("la empresa ve su uso y el límite de IA de su plan; la consola ve el uso de cada empresa", async () => {
+    const u = await json<{ current: { month: string; costUsd: number }; limits: { monthlyCostUsd: number | null }; plan: { aiBudgetUsdMonth: number } }>(await s.api("/api/workspace/usage"));
+    expect(u.current.month).toMatch(/^\d{4}-\d{2}$/);
+    expect(u.limits.monthlyCostUsd).toBe(u.plan.aiBudgetUsdMonth);
+    const admin = await s.login(ADMIN_EMAIL, s.password).catch(() => null);
+    if (admin) {
+      const o = await json<{ aiCostUsdMonth: number; list: { id: string; usage: { capUsd: number | null } | null }[] }>(await s.api("/api/admin/overview", { cookie: admin }));
+      expect(o.list.find((w) => w.id === s.workspaceId)!.usage!.capUsd).toBe(u.plan.aiBudgetUsdMonth);
+      expect(typeof o.aiCostUsdMonth).toBe("number");
+    }
+  });
+});
+
 describe("límite de webhooks entrantes", () => {
   it("cada espacio tiene su propio límite por minuto (429 con Retry-After)", async () => {
     const acc = await s.signup({ kind: "demo" });

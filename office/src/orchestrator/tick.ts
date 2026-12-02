@@ -16,11 +16,12 @@ export const REQUIRES: Partial<Record<string, keyof Connectors>> = {
   messenger: "whatsapp", caller: "voice", scheduler: "calendar",
 };
 
-export async function runTick(d: OfficeData, deps: { rng: Rng; connectors: Connectors; mode: "simulation" | "live"; now?: Date }): Promise<TickCtx> {
+export async function runTick(d: OfficeData, deps: { rng: Rng; connectors: Connectors; mode: "simulation" | "live"; now?: Date;
+  limits?: TickCtx["limits"] }): Promise<TickCtx> {
   d.counters.tick += 1;
   const ctx: TickCtx = {
     d, tick: d.counters.tick, now: (deps.now ?? new Date()).toISOString(), rng: deps.rng,
-    connectors: deps.connectors, mode: deps.mode, work: new Map(),
+    connectors: deps.connectors, mode: deps.mode, work: new Map(), limits: deps.limits,
   };
 
   // Libera locks caducados (un agente que falló a mitad no bloquea el lead para siempre)

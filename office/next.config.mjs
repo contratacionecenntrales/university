@@ -12,6 +12,8 @@ const securityHeaders = [
 
 const nextConfig = {
   reactStrictMode: true,
+  // En la imagen Docker: salida "standalone" (solo el código y las dependencias que se usan; imagen mucho más ligera)
+  ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" } : {}),
   poweredByHeader: false,
   serverExternalPackages: ["pg", "nodemailer", "qrcode"],
   async headers() {

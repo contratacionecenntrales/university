@@ -428,6 +428,9 @@ export interface Counters {
   offerTest: OfferTest | null;
   /** Foto de los contadores al empezar la semana (para el informe semanal). */
   weekStart: { week: number; days: number; clients: number; cash: number; mrr: number; churned: number };
+  /** Uso del mes en curso y de los 12 anteriores (límites del plan y facturación). */
+  usage?: import("@/orchestrator/usage").MonthlyUsage;
+  usageHistory?: import("@/orchestrator/usage").MonthlyUsage[];
   sentToday: number;
   costTodayUsd: number;
   tokensToday: number;

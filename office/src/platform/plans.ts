@@ -12,6 +12,8 @@ export interface Plan {
   maxDailySends: number;
   /** IA incluida (clave de la plataforma). Si no, la empresa usa su propia clave de Claude. */
   aiIncluded: boolean;
+  /** Gasto máximo de IA incluida al mes (USD). Con clave propia de la empresa no hay límite. */
+  aiBudgetUsdMonth: number;
   channels: { whatsapp: boolean; voice: boolean; metaAds: boolean };
   highlights: string[];
 }
@@ -19,18 +21,18 @@ export interface Plan {
 export const PLANS: Record<PlanId, Plan> = {
   starter: {
     id: "starter", name: "Starter", priceEur: 149, tagline: "Para empezar a captar con IA",
-    seats: 3, maxDailySends: 100, aiIncluded: true, channels: { whatsapp: false, voice: false, metaAds: false },
-    highlights: ["17 agentes de IA y Jarvis", "Email y fuentes de leads", "Hasta 100 envíos/día", "3 usuarios"],
+    seats: 3, maxDailySends: 100, aiIncluded: true, aiBudgetUsdMonth: 25, channels: { whatsapp: false, voice: false, metaAds: false },
+    highlights: ["17 agentes de IA y Jarvis", "Email y fuentes de leads", "Hasta 100 envíos/día", "IA incluida (hasta 25 $/mes)", "3 usuarios"],
   },
   growth: {
     id: "growth", name: "Growth", priceEur: 399, tagline: "El equipo comercial completo",
-    seats: 10, maxDailySends: 400, aiIncluded: true, channels: { whatsapp: true, voice: true, metaAds: true },
-    highlights: ["Todo lo de Starter", "WhatsApp, agente de voz y agenda", "Agencia de Meta Ads", "Hasta 400 envíos/día", "10 usuarios"],
+    seats: 10, maxDailySends: 400, aiIncluded: true, aiBudgetUsdMonth: 80, channels: { whatsapp: true, voice: true, metaAds: true },
+    highlights: ["Todo lo de Starter", "WhatsApp, agente de voz y agenda", "Agencia de Meta Ads", "Hasta 400 envíos/día", "IA incluida (hasta 80 $/mes)", "10 usuarios"],
   },
   scale: {
     id: "scale", name: "Scale", priceEur: 990, tagline: "Volumen y varios equipos",
-    seats: 50, maxDailySends: 2000, aiIncluded: true, channels: { whatsapp: true, voice: true, metaAds: true },
-    highlights: ["Todo lo de Growth", "Hasta 2.000 envíos/día", "50 usuarios", "Soporte prioritario"],
+    seats: 50, maxDailySends: 2000, aiIncluded: true, aiBudgetUsdMonth: 300, channels: { whatsapp: true, voice: true, metaAds: true },
+    highlights: ["Todo lo de Growth", "Hasta 2.000 envíos/día", "IA incluida (hasta 300 $/mes)", "50 usuarios", "Soporte prioritario"],
   },
 };
 

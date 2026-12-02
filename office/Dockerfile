@@ -1,4 +1,4 @@
-# Plataforma SaaS (Next.js). Imagen de producción multi-etapa.
+# Plataforma SaaS (Next.js). Imagen de producción multi-etapa con salida "standalone" (ligera).
 FROM node:22-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -7,21 +7,19 @@ RUN --mount=type=secret,id=extra_ca,required=false sh -c 'if [ -s /run/secrets/e
 
 FROM node:22-slim AS build
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1 NEXT_OUTPUT=standalone
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build && npm prune --omit=dev
+RUN npm run build
 
 FROM node:22-slim
 WORKDIR /app
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 DATA_DIR=/app/data PORT=3000
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 DATA_DIR=/app/data PORT=3000 HOSTNAME=0.0.0.0
 RUN useradd -m app && mkdir -p /app/data && chown -R app /app
-COPY --from=build --chown=app /app/package.json ./
-COPY --from=build --chown=app /app/node_modules ./node_modules
-COPY --from=build --chown=app /app/.next ./.next
+COPY --from=build --chown=app /app/.next/standalone ./
+COPY --from=build --chown=app /app/.next/static ./.next/static
 COPY --from=build --chown=app /app/public ./public
-COPY --from=build --chown=app /app/next.config.mjs ./
 USER app
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-CMD ["node", "node_modules/next/dist/bin/next", "start", "-p", "3000", "-H", "0.0.0.0"]
+CMD ["node", "server.js"]

@@ -3,6 +3,7 @@
 import { buildWorkspaceConnectors, type WorkspaceCredentials } from "@/connectors";
 import { adapterForWorkspace, PostgresAdapter } from "@/db/adapters";
 import { Engine } from "@/orchestrator/engine";
+import { usage } from "@/orchestrator/usage";
 
 import { PLANS, workspaceUsable } from "./plans";
 import { getPlatform, type Platform } from "./service";
@@ -45,7 +46,12 @@ export class EngineRegistry {
       }
     }
     await engine.setConnectors(buildWorkspaceConnectors(ws.kind, creds, { platformAi: PLANS[ws.plan].aiIncluded }));
-    engine.limits = { maxDailySends: ws.kind === "live" ? PLANS[ws.plan].maxDailySends : null };
+    const plan = PLANS[ws.plan];
+    engine.limits = {
+      maxDailySends: ws.kind === "live" ? plan.maxDailySends : null,
+      // Tope mensual solo para la IA que paga la plataforma (con clave propia, la empresa paga su consumo)
+      monthlyCostUsd: ws.kind === "live" && plan.aiIncluded && !creds.anthropicApiKey ? plan.aiBudgetUsdMonth : null,
+    };
     await engine.store.mutate((d) => {
       if (ws.kind === "live") {
         // El plan pone el techo de envíos diarios
@@ -90,6 +96,29 @@ export class EngineRegistry {
       if (!workspaceUsable(ws).ok) continue;
       try { await this.get(ws); } catch (err) { console.error(`[plataforma] no se pudo cargar el espacio ${ws.id}`, err); }
     }
+  }
+
+  /** Uso del mes de un espacio cargado (para la consola y la facturación). */
+  async usageOf(workspaceId: string) {
+    const e = this.entries.get(workspaceId);
+    if (!e) return null;
+    await e.boot.catch(() => undefined);
+    return e.engine.store.read((d) => ({ current: structuredClone(usage(d as never)), history: structuredClone(d.counters.usageHistory ?? []), limits: { ...e.engine.limits } }));
+  }
+
+  /** Último informe semanal de un espacio cargado, con reuniones y coste por reunión de la semana. */
+  async reportOf(workspaceId: string) {
+    const e = this.entries.get(workspaceId);
+    if (!e) return null;
+    await e.boot.catch(() => undefined);
+    return e.engine.store.read((d) => {
+      const r = d.reports.at(-1);
+      if (!r) return null;
+      const meetings = d.counters.funnel.meeting ?? 0;
+      const costEur = d.counters.costTotalUsd * d.policy.economics.usdToEur;
+      return { id: r.id, week: r.week, text: r.text, newClients: r.newClients, cash: r.cash, mrr: r.mrr, meetings,
+        costPerMeetingEur: meetings ? Math.round((costEur / meetings) * 100) / 100 : null };
+    });
   }
 
   /** Para pruebas y la consola: espacios cargados en memoria. */

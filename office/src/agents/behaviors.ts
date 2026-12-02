@@ -6,6 +6,7 @@ import type { AgentKind, Experiment, Lead, Variant } from "@/domain/types";
 import { OFFERS } from "@/domain/offers";
 import { fakeCompany, fakeContact, SECTOR_AFFINITY, uid } from "@/lib/sim";
 import { addUpsell, closeDeal, pickOfferVariant, revenuePerOffer } from "@/orchestrator/money";
+import { track } from "@/orchestrator/usage";
 import {
   agent, charge, claim, countFunnel, createDecision, did, emit, fail, isSuppressed, moveLead, queue, release, suppress, waited, type TickCtx,
 } from "@/orchestrator/context";
@@ -24,6 +25,10 @@ function domainOf(lead: Pick<Lead, "email" | "metadata">): string | null {
   const w = lead.metadata.website;
   return typeof w === "string" ? w.replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0]!.toLowerCase() : null;
 }
+
+/** Frase obligatoria al empezar cada llamada (transparencia de la IA). Va siempre delante del guion. */
+export const AI_DISCLOSURE = "INSTRUCCIÓN OBLIGATORIA: empieza la llamada diciendo que eres un asistente de inteligencia artificial que llama en nombre de la empresa, " +
+  "y ofrece hablar con una persona si el interlocutor lo prefiere. Si te piden no volver a llamar, confírmalo y despídete.";
 
 /** Pool de fuentes que el Investigador puede abrir (incluye alguna de mala calidad, como en la vida real). */
 const SOURCE_POOL = [
@@ -75,6 +80,7 @@ function inboundLeads(ctx: TickCtx, id: string): void {
   if (!src.active) return;
   const c = fakeCompany(ctx.rng);
   if (ctx.d.leads.some((l) => l.metadata.website === `https://${c.domain}`)) return;
+  track(ctx.d, "leads", 1, ctx.now);
   ctx.d.leads.push({
     id: uid("lead"), company: c.company, contact: fakeContact(ctx.rng), email: `${ctx.rng.pick(["info", "hola", "direccion"])}@${c.domain}`,
     phone: ctx.rng.chance(0.7) ? `+34 6${ctx.rng.int(10, 99)} ${ctx.rng.int(100, 999)} ${ctx.rng.int(100, 999)}` : null,
@@ -172,7 +178,8 @@ const prospector: Behavior = async (ctx, id) => {
       const dom = raw.email ? raw.email.split("@")[1]?.toLowerCase() : raw.website?.replace(/^https?:\/\//, "").split("/")[0];
       if (dom && domains.has(dom)) continue; // duplicado
       if (dom) domains.add(dom);
-      ctx.d.leads.push({
+      track(ctx.d, "leads", 1, ctx.now);
+  ctx.d.leads.push({
         id: uid("lead"), company: raw.company, contact: raw.contact ?? "", email: raw.email ?? null, phone: raw.phone ?? null,
         sector: raw.sector, city: raw.city, employees: raw.employees ?? 0, channel: "email", stage: "sourced", score: 0,
         source: source.id, variantId: null, touches: 0, lastTouchTick: null, lastTouchAt: null, lockedBy: null, lockUntilTick: null,
@@ -354,6 +361,7 @@ const sequencer: Behavior = async (ctx, id) => {
         sectorAffinity: affinity(lead.sector) });
       charge(ctx, id, r);
       ctx.d.counters.sentToday++;
+      track(ctx.d, "sends", 1, ctx.now);
       if (source) source.sent++;
       if (!isFollow) lead.variantId = variant.id;
       if (r.status === "bounced") {
@@ -410,6 +418,7 @@ async function reactivate(ctx: TickCtx, id: string, budget: number): Promise<num
         { rng: ctx.rng, variantReplyRate: 0.07, sourceQuality: 0.98, sectorAffinity: affinity(lead.sector) });
       charge(ctx, id, r);
       ctx.d.counters.sentToday++;
+      track(ctx.d, "sends", 1, ctx.now);
       sent++;
       lead.metadata.reactivated = true;
       if (r.status === "bounced") { suppress(ctx, lead.email); emit(ctx, { agentId: id, type: "email_bounced", message: `Rebote: ${lead.email}`, payload: { leadId: lead.id, sourceId: lead.source } }); continue; }
@@ -595,8 +604,10 @@ const caller: Behavior = async (ctx, id) => {
   const targets = [...hot, ...cold];
   for (const lead of targets) {
     try {
-      const scripts = contextFor(ctx.d, id);
+      // Ley de IA de la UE (art. 50): quien recibe la llamada debe saber desde el principio que habla con una IA
+      const scripts = `${AI_DISCLOSURE}\n\n${contextFor(ctx.d, id)}`;
       const r = await ctx.connectors.voice.call(lead, scripts, { rng: ctx.rng, variantReplyRate: 0, sourceQuality: 1, sectorAffinity: affinity(lead.sector) });
+      track(ctx.d, "calls", 1, ctx.now);
       charge(ctx, id, r);
       if (lead.stage === "replied") markSpeed(ctx, lead);
       lead.metadata.callAttempts = Number(lead.metadata.callAttempts ?? 0) + 1;
@@ -843,6 +854,7 @@ function askReferral(ctx: TickCtx, id: string, client: Lead): void {
   }
   const c = fakeCompany(ctx.rng);
   if (ctx.d.leads.some((l) => l.metadata.website === `https://${c.domain}`)) return;
+  track(ctx.d, "leads", 1, ctx.now);
   ctx.d.leads.push({
     id: uid("lead"), company: c.company, contact: fakeContact(ctx.rng), email: `info@${c.domain}`, phone: null, sector: client.sector, city: client.city,
     employees: c.employees, channel: "email", stage: "sourced", score: 0, source: "referidos", variantId: null, touches: 0, lastTouchTick: null, lastTouchAt: null,

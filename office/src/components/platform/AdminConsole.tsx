@@ -8,7 +8,9 @@ import { postJson } from "./PlatformBar";
 
 interface Overview {
   users: number; workspaces: number; live: number; demo: number; trialing: number; paying: number; mrrEur: number; loadedEngines: number;
-  list: { id: string; name: string; kind: string; plan: string; status: string; suspended: boolean; trialEndsAt: string | null; createdAt: string; members: number; owner: string | null }[];
+  aiCostUsdMonth: number;
+  list: { id: string; name: string; kind: string; plan: string; status: string; suspended: boolean; trialEndsAt: string | null; createdAt: string; members: number; owner: string | null;
+    usage: { costUsd: number; sends: number; leads: number; meetings: number; capUsd: number | null } | null }[];
 }
 
 /** Consola de la plataforma (superadministradores): empresas, ingresos y acciones de soporte. */
@@ -28,8 +30,8 @@ export function AdminConsole() {
   return (
     <main className="mx-auto max-w-6xl px-4 py-8">
       <h1 className="text-2xl font-semibold">Plataforma</h1>
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-        {([["MRR", `${o.mrrEur.toLocaleString("es-ES")} €`], ["De pago", o.paying], ["En prueba", o.trialing], ["Empresas reales", o.live], ["Demos", o.demo], ["Usuarios", o.users], ["Motores cargados", o.loadedEngines]] as const).map(([l, v]) => (
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+        {([["MRR", `${o.mrrEur.toLocaleString("es-ES")} €`], ["De pago", o.paying], ["En prueba", o.trialing], ["Empresas reales", o.live], ["Demos", o.demo], ["Usuarios", o.users], ["Motores cargados", o.loadedEngines], ["IA este mes", `${o.aiCostUsdMonth} $`]] as const).map(([l, v]) => (
           <div key={l} className="rounded-xl border border-line bg-panel p-3"><div className="text-xl font-semibold tabular-nums">{v}</div><div className="text-xs text-muted">{l}</div></div>
         ))}
       </div>
@@ -39,7 +41,7 @@ export function AdminConsole() {
       </div>
       <div className="mt-3 overflow-x-auto rounded-xl border border-line">
         <table className="w-full text-sm">
-          <thead className="bg-panel text-left text-xs text-muted"><tr><th className="p-2">Empresa</th><th>Tipo</th><th>Plan</th><th>Estado</th><th>Usuarios</th><th>Alta</th><th className="p-2 text-right">Acciones</th></tr></thead>
+          <thead className="bg-panel text-left text-xs text-muted"><tr><th className="p-2">Empresa</th><th>Tipo</th><th>Plan</th><th>Estado</th><th>Usuarios</th><th>Uso del mes</th><th>Alta</th><th className="p-2 text-right">Acciones</th></tr></thead>
           <tbody>
             {rows.map((w) => (
               <tr key={w.id} className="border-t border-line" data-ws={w.id}>
@@ -54,6 +56,7 @@ export function AdminConsole() {
                   {w.suspended ? "suspendida" : ({ trialing: "en prueba", active: "activa", past_due: "pago pendiente", canceled: "cancelada" } as Record<string, string>)[w.status] ?? w.status}{w.status === "trialing" && w.trialEndsAt ? ` (hasta ${new Date(w.trialEndsAt).toLocaleDateString("es-ES")})` : ""}
                 </td>
                 <td className="tabular-nums">{w.members}</td>
+                <td className="text-xs tabular-nums">{w.usage ? <>IA {w.usage.costUsd} ${w.usage.capUsd ? ` / ${w.usage.capUsd}` : ""} · {w.usage.sends} envíos · {w.usage.meetings} reuniones</> : "—"}</td>
                 <td className="text-xs">{new Date(w.createdAt).toLocaleDateString("es-ES")}</td>
                 <td className="space-x-1 p-2 text-right whitespace-nowrap">
                   <Button onClick={() => void enter(w.id)}>Entrar</Button>

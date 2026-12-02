@@ -57,3 +57,23 @@ export async function runBillingNotices(p: Platform, origin?: string, now = new 
   }
   return sent;
 }
+
+/**
+ * Informe semanal por email a los propietarios (se comprueba cada hora): cuando un espacio REAL genera un informe
+ * nuevo, se envía una vez. Se puede desactivar por espacio (Ajustes → Empresa).
+ */
+export async function runReportEmails(p: Platform, registry: { usageOf(id: string): Promise<unknown>; reportOf(id: string): Promise<ReportForEmail | null> }, origin?: string): Promise<number> {
+  try { origin ??= emailOrigin(); } catch (e) { console.error("[email]", (e as Error).message); return 0; }
+  const list = await p.store.read((d) => d.workspaces.filter((w) => w.kind === "live" && !w.suspended && w.profile.weeklyEmail !== false));
+  let sent = 0;
+  for (const w of list) {
+    const r = await registry.reportOf(w.id);
+    if (!r || !(await p.claimReport(w.id, r.id))) continue;
+    for (const to of await p.billingContacts(w.id)) {
+      if (await sendMail(templates.weeklyReport(to, w.name, r, `${origin}/app`))) sent += 1;
+    }
+  }
+  return sent;
+}
+
+export interface ReportForEmail { id: string; week: number; text: string; newClients: number; cash: number; mrr: number; meetings: number; costPerMeetingEur: number | null }

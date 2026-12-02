@@ -25,6 +25,8 @@ marketing/auditorías y oficinas virtuales.
 
 - **Despliegue paso a paso** (VPS + Docker + HTTPS + copias): [`docs/DESPLIEGUE.md`](docs/DESPLIEGUE.md).
   `cp .env.prod.example .env` → rellenar → `docker compose up -d --build`.
+- **Integración continua**: `.github/workflows/ci.yml` (Python, tipos, unitarias con PostgreSQL, build,
+  integración y navegador, imágenes Docker; plantillas de n8n con n8n real bajo demanda).
 - **Plantillas de n8n por canal** (email, leads, enriquecimiento, calendario, voz y eventos de vuelta):
   [`n8n/plantillas/README.md`](n8n/plantillas/README.md).
 

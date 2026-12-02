@@ -16,6 +16,7 @@ const Patch = z.object({
     website: z.string().max(300).optional(),
     country: z.string().max(60).optional(),
     leadSources: z.array(z.string().min(1).max(60)).max(20).optional(),
+    weeklyEmail: z.boolean().optional(),
   }).strict().optional(),
   onboardingDone: z.boolean().optional(),
 }).strict();

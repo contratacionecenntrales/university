@@ -32,6 +32,10 @@ equipo con roles, sus conexiones cifradas y su suscripción.
 | **Asistente de alta** | Perfil → canales esenciales (con prueba) → reglas (envíos/día dentro del plan, autonomía, piloto automático). |
 | **Planes y facturación** | Starter / Growth / Scale (`src/platform/plans.ts`) con límites de usuarios, envíos diarios y canales. 14 días de prueba. Stripe Checkout y portal de cliente por API REST; webhook firmado e idempotente en `/api/billing/webhook`. Prueba caducada, impago grave o suspensión: se puede leer pero no operar. |
 | **Consola de plataforma** | `/admin` para los emails de `PLATFORM_ADMIN_EMAILS`: MRR, empresas, planes, ampliar prueba, suspender y entrar como soporte (queda en la auditoría de la empresa). |
+| **Seguridad de las cuentas** | Verificación en dos pasos (app de autenticación, con QR y códigos de recuperación), sesiones abiertas con cierre remoto («Mi cuenta»), verificación del email y recuperación de contraseña por email. `REQUIRE_ADMIN_2FA=1` exige 2FA para la consola. |
+| **Uso y límites** | Uso mensual por empresa (coste de IA, envíos, llamadas, leads, reuniones) en Facturación y en la consola. La IA incluida tiene un tope mensual por plan: aviso al 80 % y pausa de los agentes de coste al 100 % (con clave propia no hay tope). |
+| **Informes** | Informe semanal por email a los propietarios (reuniones, clientes, caja, MRR, coste por reunión y cuello de botella); desactivable por empresa. |
+| **Cumplimiento en llamadas** | Cada llamada empieza con el aviso de que es un asistente de IA y ofrece hablar con una persona (Ley de IA de la UE). |
 | **Auditoría y RGPD** | Registro de quién hizo qué; exportación completa de los datos del espacio y baja irreversible con confirmación. |
 | **Meta Ads multiempresa** | Cada empresa pone su token y su cuenta publicitaria; el servicio Python (interno, sin estado) analiza y prepara la campaña; la creación es una **decisión crítica** en la bandeja de esa empresa y nace en pausa. |
 
@@ -51,8 +55,7 @@ plataforma + backend Python + Postgres + n8n + Caddy (HTTPS) + copias diarias. C
 del webhook con los eventos `checkout.session.completed`, `customer.subscription.*` e `invoice.payment_failed`.
 
 **Límites conocidos de esta versión:** un único proceso de servidor (los motores viven en memoria; para
-varias réplicas hace falta mover el bucle a un worker y la coordinación a la base de datos); la validación anti-SSRF comprueba la URL pero no la IP
-resuelta por DNS.
+varias réplicas hace falta mover el bucle a un worker y la coordinación a la base de datos); los emails y Stripe se han probado contra servidores simulados.
 
 ---
 
@@ -297,7 +300,7 @@ npm run soak           # 5 semillas × 2000 ticks informando de invariantes rota
 
 | Comando | Qué cubre |
 |---|---|
-| `npm test` | **140 pruebas** (18 de la plataforma SaaS, 42 del modelo de dinero y crecimiento, 9 de Meta Ads; +6 de Postgres si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
+| `npm test` | **186 pruebas** (plataforma SaaS, emails, 2FA, anti-SSRF, uso y límites, plantillas de n8n, modelo de dinero, Meta Ads y PostgreSQL si hay base de datos), incluidas las de Jarvis (intérprete, salvaguardas y bucle real de herramientas con Claude): motor, Shared Brain, decisiones y autonomía; un test de regresión por cada fallo corregido; almacenamiento (JSON en disco, fichero corrupto, migración, concurrencia); conectores reales contra un servidor de webhooks local y el SDK de Claude con `fetch` simulado; y **resistencia**: 6 políticas × 3 semillas × 1.200 ticks comprobando invariantes cada 100 ticks |
 | `npm run test:integration` | Compila y arranca el servidor de producción: **13 pruebas de la plataforma SaaS** (aislamiento, roles, real vs demo, conexiones, Stripe, consola y alta completa en el navegador), **pruebas de API** (Jarvis, auth, validación, SSE, decisiones, webhooks con secreto, persistencia tras reiniciar) y **14 E2E en Chromium + 9 del modo Jarvis por voz** (Jarvis por chat y confirmación, mapa, ficha, chat, decisiones, Shared Brain, Lead Vault, autonomía, filtros, zoom/arrastre, móvil, modo claro, cero errores de consola) |
 | `TEST_DATABASE_URL=postgresql://… npm run test:postgres` | Adaptador Postgres contra una base real: ida y vuelta (incluidos clientes e informes), archivado, poda, auditoría completa de eventos, reinicio |
 

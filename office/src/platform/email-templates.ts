@@ -54,6 +54,13 @@ export const templates = {
     `Los agentes de «${workspace}» se han detenido. Tus datos siguen guardados: elige un plan y todo vuelve a funcionar al momento.`,
   ], { label: "Reactivar mi cuenta", url })),
 
+  weeklyReport: (to: string, workspace: string, r: { week: number; text: string; newClients: number; cash: number; mrr: number; meetings: number; costPerMeetingEur: number | null }, url: string) =>
+    mail(to, "weekly_report", `Informe semanal de ${workspace}: ${r.meetings} reuniones, ${r.newClients} clientes nuevos`, layout(`Semana ${r.week} en «${workspace}»`, [
+      `Reuniones: ${r.meetings} · Clientes nuevos: ${r.newClients} · Cobrado: ${Math.round(r.cash).toLocaleString("es-ES")} € · MRR: ${Math.round(r.mrr).toLocaleString("es-ES")} €` +
+        (r.costPerMeetingEur !== null ? ` · Coste por reunión: ${r.costPerMeetingEur.toLocaleString("es-ES", { maximumFractionDigits: 2 })} €` : ""),
+      r.text,
+    ], { label: "Abrir mi oficina", url }, "Recibes este informe por ser propietario del espacio. Puedes desactivarlo en Ajustes → Empresa.")),
+
   paymentFailed: (to: string, workspace: string, url: string) => mail(to, "payment_failed", `No hemos podido cobrar la suscripción de ${workspace}`, layout("Problema con el pago", [
     `No hemos podido cobrar la suscripción de «${workspace}». Actualiza el método de pago para evitar que el servicio se interrumpa.`,
   ], { label: "Actualizar el pago", url })),

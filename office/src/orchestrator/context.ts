@@ -2,6 +2,8 @@ import type { Connectors } from "@/connectors/types";
 import type { Agent, AgentEvent, Decision, DecisionOption, FunnelStep, Lead, OfficeData, Risk } from "@/domain/types";
 import { type Rng, uid } from "@/lib/sim";
 
+import { track, usage as monthlyUsage } from "./usage";
+
 /** Contexto de un tick: estado, reloj, aleatoriedad, conectores y helpers de trazabilidad. */
 export interface TickCtx {
   d: OfficeData;
@@ -12,6 +14,8 @@ export interface TickCtx {
   mode: "simulation" | "live";
   /** Tareas hechas por agente en este tick. */
   work: Map<string, number>;
+  /** Límites del plan del espacio (los fija la plataforma). */
+  limits?: { maxDailySends: number | null; monthlyCostUsd?: number | null };
 }
 
 export function emit(ctx: TickCtx, e: Omit<AgentEvent, "id" | "tick" | "timestamp">): AgentEvent {
@@ -42,6 +46,9 @@ export function charge(ctx: TickCtx, agentId: string, usage: { tokens: number; c
   ctx.d.counters.tokensToday += usage.tokens;
   ctx.d.counters.costTodayUsd += usage.costUsd;
   ctx.d.counters.costTotalUsd += usage.costUsd;
+  const u = monthlyUsage(ctx.d, ctx.now);
+  u.costUsd += usage.costUsd;
+  u.tokens += usage.tokens;
 }
 
 export function fail(ctx: TickCtx, agentId: string, err: unknown): void {
@@ -90,6 +97,7 @@ export function countFunnel(d: OfficeData, lead: Lead, step: FunnelStep): void {
   if (step === "meeting") countFunnel(d, lead, "replied");
   lead.metadata[key] = true;
   d.counters.funnel[step] = (d.counters.funnel[step] ?? 0) + 1;
+  if (step === "meeting") track(d, "meetings");
   if (step === "contacted" || step === "replied" || step === "meeting") {
     for (const [kind, k] of [["bySource", lead.source], ["bySector", lead.sector]] as const) {
       const map = d.counters[kind];
