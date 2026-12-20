@@ -17,6 +17,8 @@ Google Maps (n8n, 30 municipios × 12 sectores)
         fuera de oficina . → sigue la secuencia
 ```
 
+![Bandeja de interesados](campana-interesados.png)
+
 ## Los agentes nuevos
 
 | Agente | Zona | Qué hace |

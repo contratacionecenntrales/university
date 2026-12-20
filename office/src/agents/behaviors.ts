@@ -4,7 +4,7 @@
 import { contextFor, findScript, upsertByTitle } from "@/brain/shared-brain";
 import type { AgentKind, Experiment, Lead, Variant } from "@/domain/types";
 import { OFFERS } from "@/domain/offers";
-import { fakeCompany, fakeContact, SECTOR_AFFINITY, uid } from "@/lib/sim";
+import { fakeCompany, fakeContact, SECTOR_AFFINITY, slug, uid } from "@/lib/sim";
 import { addUpsell, closeDeal, pickOfferVariant, revenuePerOffer } from "@/orchestrator/money";
 import { track } from "@/orchestrator/usage";
 import { sectorOf } from "@/campaigns/asturias";
@@ -77,7 +77,10 @@ function campaignize<T extends { company: string; sector: string; city: string }
   // Nombre coherente con el sector de la campaña (simulación): «Clínica Dental Ribera», no «Talleres Ribera» para una academia
   const prefixes = SIM_PREFIX[sector.key];
   const company = prefixes ? `${ctx.rng.pick(prefixes)} ${base.split(" ").at(-1)}` : base;
-  return { ...c, company, sector: sector.label, city: ctx.rng.pick(camp.municipalities) };
+  const out = { ...c, company, sector: sector.label, city: ctx.rng.pick(camp.municipalities) };
+  // Dominio coherente con el nombre nuevo (si lo tenía, es simulado)
+  if ("domain" in out && out.domain && company !== base) (out as { domain: string }).domain = `${slug(company)}${ctx.rng.int(1, 99)}.es`;
+  return out;
 }
 const SIM_PREFIX: Record<string, string[]> = {
   hosteleria: ["Hotel Rural", "Casa de Aldea", "Sidrería", "Restaurante", "Apartamentos"],
@@ -208,13 +211,18 @@ const prospector: Behavior = async (ctx, id) => {
       if (dom) domains.add(dom);
       track(ctx.d, "leads", 1, ctx.now);
       // Demostración con campaña: empresas del sector de la fuente y de los municipios de la campaña
-      const c = campaignize(ctx, { company: raw.company, sector: raw.sector, city: raw.city }, source.id);
+      const c = campaignize(ctx, { company: raw.company, sector: raw.sector, city: raw.city, domain: dom ?? "" }, source.id);
+      // Si la demostración renombró la empresa, su email y su web siguen al nombre nuevo
+      const renamed = !!dom && c.domain !== dom;
+      if (renamed) domains.add(c.domain);
+      const email = renamed && raw.email ? `${raw.email.split("@")[0]}@${c.domain}` : raw.email ?? null;
+      const website = renamed && raw.website ? `https://${c.domain}` : raw.website ?? null;
       ctx.d.leads.push({
-        id: uid("lead"), company: c.company, contact: raw.contact ?? "", email: raw.email ?? null, phone: raw.phone ?? null,
+        id: uid("lead"), company: c.company, contact: raw.contact ?? "", email, phone: raw.phone ?? null,
         sector: c.sector, city: c.city, employees: raw.employees ?? 0, channel: "email", stage: "sourced", score: 0,
         source: source.id, variantId: null, touches: 0, lastTouchTick: null, lastTouchAt: null, lockedBy: null, lockUntilTick: null,
         history: [{ at: ctx.now, agentId: id, action: "captado", detail: source.name }],
-        metadata: { website: raw.website ?? null }, createdAt: ctx.now, updatedAt: ctx.now,
+        metadata: { website }, createdAt: ctx.now, updatedAt: ctx.now,
       });
       created++;
     }

@@ -57,7 +57,7 @@ const NAMES = ["Sol", "Norte", "Mediterráneo", "Alameda", "Prado", "Ribera", "C
 const FIRST = ["Laura", "Carlos", "Marta", "Javier", "Lucía", "Pablo", "Elena", "Sergio", "Ana", "David", "Carmen", "Raúl", "Isabel", "Álvaro"];
 const LAST = ["García", "Martínez", "López", "Sánchez", "Pérez", "Gómez", "Fernández", "Ruiz", "Díaz", "Moreno", "Muñoz", "Romero"];
 
-const slug = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+export const slug = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 export interface FakeCompany {
   company: string;

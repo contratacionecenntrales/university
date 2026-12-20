@@ -8,7 +8,7 @@ import { MemoryAdapter } from "@/db/adapters";
 import type { Lead, OfficeData } from "@/domain/types";
 import { interpret } from "@/jarvis/local";
 import { TOOL_BY_NAME } from "@/jarvis/tools";
-import { createRng } from "@/lib/sim";
+import { createRng, slug } from "@/lib/sim";
 import type { TickCtx } from "@/orchestrator/context";
 import { Engine } from "@/orchestrator/engine";
 import { runHandoffEmails } from "@/platform/notify";
@@ -89,6 +89,8 @@ describe("campaña en la oficina", () => {
     expect(handed.length).toBeGreaterThan(3);
     for (const l of handed) {
       expect(C.municipalities, l.company).toContain(l.city);
+      // Nombre y email coherentes (la demostración no deja «Talleres X» en una academia ni dominios de otra empresa)
+      if (l.email && l.source !== "referral") expect(l.email.split("@")[1], l.company).toMatch(new RegExp(`^${slug(l.company)}\\d*\\.es$`));
       expect(l.handoff!.brief.callScript.length).toBeGreaterThan(0);
       expect(l.handoff!.brief.proposal).toBeTruthy();
       // Tras la entrega ningún agente vuelve a escribirle ni a llamarle
