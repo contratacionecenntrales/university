@@ -78,7 +78,8 @@ export function release(lead: Lead): void {
 /** Leads disponibles (sin lock ajeno) en una etapa, ordenados por score. */
 export function queue(ctx: TickCtx, agentId: string, filter: (l: Lead) => boolean, max: number): Lead[] {
   const out: Lead[] = [];
-  const candidates = ctx.d.leads.filter(filter).sort((a, b) => b.score - a.score);
+  // Un interesado entregado a una persona ya no lo toca ningún automatismo
+  const candidates = ctx.d.leads.filter((l) => (!l.handoff || agentId === "handoff") && filter(l)).sort((a, b) => b.score - a.score);
   for (const l of candidates) {
     if (out.length >= max) break;
     if (claim(ctx, l, agentId)) out.push(l);

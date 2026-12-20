@@ -49,7 +49,7 @@ describe("acceso", () => {
 describe("motor y estado", () => {
   it("estado inicial coherente", async () => {
     const st = await json<OfficeSnapshot & { running: boolean }>(await s.api("/api/state"));
-    expect(st.agents).toHaveLength(17);
+    expect(st.agents).toHaveLength(20);
     expect(st.zones.map((z) => z.id)).toEqual(["command", "leadgen", "outreach", "calling"]);
     expect(st.mode).toBe("simulation");
     expect(st.connectors.every((c) => c.mode === "mock")).toBe(true);
@@ -233,6 +233,34 @@ describe("Jarvis", () => {
     expect((await s.api(`/api/jarvis/proposals/no-existe`, { method: "POST", json: { approve: true } })).status).toBe(404);
     expect((await s.api("/api/jarvis", { method: "POST", json: { message: "" } })).status).toBe(400);
     expect((await fetch(`${s.url}/api/jarvis`)).status).toBe(401); // exige sesión
+  });
+});
+
+describe("campaña Asturias y modo «llamas tú»", () => {
+  it("se aplica con firma real, entrega interesados con ficha y la persona los gestiona", async () => {
+    const list = await json<{ id: string; municipalities: number }[]>(await s.api("/api/workspace/campaign"));
+    expect(list.some((c) => c.id === "asturias-oficinas-virtuales")).toBe(true);
+    const preset = "asturias-oficinas-virtuales";
+    // La firma con marcadores sin rellenar se rechaza (hay que identificarse)
+    expect((await s.api("/api/workspace/campaign", { method: "POST", json: { preset, signature: "Un saludo,\n[Tu nombre] · [Tu empresa]" } })).status).toBe(400);
+    expect((await s.api("/api/workspace/campaign", { method: "POST", json: { preset: "no-existe", signature: "Marta · Asturias IA · 600000000" } })).status).toBe(404);
+    expect((await s.api("/api/workspace/campaign", { method: "POST", json: { preset, signature: "Marta · Asturias IA · 600000000", dailySendCap: 30 } })).status).toBe(200);
+
+    for (let i = 0; i < 5; i++) expect((await s.api("/api/engine", { method: "POST", json: { action: "tick", ticks: 100 } })).status).toBe(200);
+    const st = await json<OfficeSnapshot>(await s.api("/api/state"));
+    expect(st.campaign?.id).toBe(preset);
+    expect(st.policy.handoff.enabled).toBe(true);
+    expect(st.agents.find((a) => a.id === "caller")?.pausedBy).toBe("human");
+
+    const items = await json<{ leadId: string; company: string; status: string; brief: { callScript: string[] } }[]>(await s.api("/api/handoff"));
+    expect(items.length).toBeGreaterThan(0);
+    expect(items[0]!.brief.callScript.length).toBeGreaterThan(0);
+    const id = items[0]!.leadId;
+    expect((await s.api(`/api/handoff/${encodeURIComponent(id)}`, { method: "PATCH", json: { status: "visit", visitAt: "2027-01-12T10:00:00.000Z", note: "Visita en su clínica" } })).status).toBe(200);
+    expect((await s.api(`/api/handoff/${encodeURIComponent(id)}`, { method: "PATCH", json: { status: "volando" } })).status).toBe(400);
+    expect((await s.api("/api/handoff/no-existe", { method: "PATCH", json: { status: "won" } })).status).toBe(404);
+    const after = await json<{ leadId: string; status: string; visitAt: string | null }[]>(await s.api("/api/handoff"));
+    expect(after.find((h) => h.leadId === id)).toMatchObject({ status: "visit", visitAt: "2027-01-12T10:00:00.000Z" });
   });
 });
 

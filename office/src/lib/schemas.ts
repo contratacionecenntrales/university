@@ -42,4 +42,7 @@ export const ExternalEvent = z.object({
   positive: z.boolean().optional(),
   outcome: z.enum(["no_answer", "interested", "objection", "not_interested", "do_not_call"]).optional(),
   objection: z.string().max(300).optional(),
+  /** Texto de la respuesta del lead (lo lee el Analista de interés). */
+  text: z.string().max(10_000).optional(),
+  subject: z.string().max(500).optional(),
 }).refine((v) => v.leadId || v.email, { message: "leadId o email obligatorio" });

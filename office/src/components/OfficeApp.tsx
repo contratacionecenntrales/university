@@ -10,6 +10,7 @@ import { AutonomyModal } from "./AutonomyModal";
 import { BrainModal } from "./BrainModal";
 import { BusinessModal } from "./BusinessModal";
 import { DecisionTray } from "./DecisionTray";
+import { HandoffModal } from "./HandoffModal";
 import { JarvisPanel } from "./JarvisPanel";
 import { OfficeMap, type MapFilters } from "./OfficeMap";
 import { TopBar } from "./TopBar";
@@ -24,7 +25,9 @@ const EVENT_ICON: Partial<Record<AgentEvent["type"], string>> = {
 export function OfficeApp() {
   const { snap, connected } = useOffice();
   const [selected, setSelected] = useState<string | null>(null);
-  const [modal, setModal] = useState<"brain" | "vault" | "autonomy" | "business" | null>(null);
+  // Enlace del email de aviso: /app?interesados=<leadId> abre la bandeja con esa ficha
+  const [focus] = useState<string | null>(() => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("interesados")));
+  const [modal, setModal] = useState<"brain" | "vault" | "autonomy" | "business" | "handoff" | null>(() => (focus ? "handoff" : null));
   const [filters, setFilters] = useState<MapFilters>({ zone: "all", status: "all" });
   const [side, setSide] = useState<"jarvis" | "activity">("jarvis");
   const names = useMemo(() => new Map(snap?.agents.map((a) => [a.id, a.name]) ?? []), [snap?.agents]);
@@ -37,7 +40,7 @@ export function OfficeApp() {
   return (
     <div className="min-h-dvh">
       <TopBar snap={snap} connected={connected} filters={filters} setFilters={setFilters}
-        onOpenBrain={() => setModal("brain")} onOpenVault={() => setModal("vault")} onOpenAutonomy={() => setModal("autonomy")} onOpenBusiness={() => setModal("business")} />
+        onOpenBrain={() => setModal("brain")} onOpenVault={() => setModal("vault")} onOpenAutonomy={() => setModal("autonomy")} onOpenBusiness={() => setModal("business")} onOpenHandoff={() => setModal("handoff")} />
       {snap.mode === "live" && snap.connectors.some((c) => c.mode === "off" && c.id !== "crm") && (
         <div className="mx-auto mt-3 flex max-w-[1600px] flex-wrap items-center gap-2 rounded-xl border border-needs/40 bg-needs/10 px-4 py-2 text-sm text-needs" role="status" data-testid="disconnected-banner">
           <span>Sin conectar: {snap.connectors.filter((c) => c.mode === "off" && c.id !== "crm").map((c) => c.label).join(", ")}. Los agentes que los necesitan esperan; no se simula nada.</span>
@@ -99,6 +102,7 @@ export function OfficeApp() {
       <VaultModal open={modal === "vault"} onClose={() => setModal(null)} snap={snap} />
       <AutonomyModal open={modal === "autonomy"} onClose={() => setModal(null)} snap={snap} />
       <BusinessModal open={modal === "business"} onClose={() => setModal(null)} snap={snap} />
+      <HandoffModal open={modal === "handoff"} onClose={() => setModal(null)} snap={snap} focus={focus} />
     </div>
   );
 }

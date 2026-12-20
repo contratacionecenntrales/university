@@ -8,7 +8,7 @@ import { TRIAL_DAYS } from "@/platform/plans";
 
 export const metadata: Metadata = {
   title: `${BRAND.name} · ${BRAND.tagline}`,
-  description: "17 agentes de IA que buscan clientes, escriben, llaman, agendan y aprenden. Con aprobación humana, datos aislados y cumplimiento RGPD.",
+  description: "20 agentes de IA que buscan clientes, escriben, llaman, agendan y aprenden. Con aprobación humana, datos aislados y cumplimiento RGPD.",
 };
 
 const FEATURES = [
@@ -45,7 +45,7 @@ export default function Landing() {
             Tu equipo comercial de IA, <span className="text-accent">trabajando mientras duermes</span>
           </h1>
           <p className="mx-auto mt-5 max-w-2xl text-lg text-muted">
-            17 agentes que buscan clientes, escriben, llaman, agendan reuniones y aprenden de cada resultado. Tú decides las reglas y apruebas lo importante.
+            20 agentes que buscan clientes, escriben, llaman, agendan reuniones y aprenden de cada resultado. Tú decides las reglas y apruebas lo importante.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <Link href="/signup" className="rounded-xl bg-accent px-6 py-3 font-semibold text-white shadow-lg shadow-accent/20 hover:opacity-90">Empieza gratis {TRIAL_DAYS} días</Link>

@@ -1,5 +1,5 @@
 import { ZONES } from "@/domain/catalog";
-import {
+import { type HandoffItem,
   AGENT_STATUSES, LEAD_STAGES, type AgentStatus, type ConnectorStatus, type GlobalMetrics, type LeadStage, type OfficeData,
   type OfficeSnapshot,
 } from "@/domain/types";
@@ -61,10 +61,23 @@ export function buildSnapshot(d: Readonly<OfficeData>, mode: "simulation" | "liv
     recentEvents: d.events.filter((e) => e.type !== "lead_moved").slice(-60),
     connectors,
     economics: economics(d, mode),
+    handoff: handoffItems(d),
+    campaign: d.campaign ? { id: d.campaign.id, name: d.campaign.name, region: d.campaign.region, sectors: d.campaign.sectors.length,
+      municipalities: d.campaign.municipalities.length, signatureSet: !d.campaign.signature.includes("[Tu nombre]") } : null,
     jarvis: {
       mode: llmMode,
       messages: d.jarvis.messages.slice(-40),
       proposals: d.jarvis.proposals.filter((p) => p.status === "pending"),
     },
   };
+}
+
+const STATUS_ORDER: Record<string, number> = { ready: 0, called: 1, visit: 2, won: 3, lost: 4 };
+
+/** Interesados para la bandeja: primero los pendientes de llamar, los más recientes arriba. */
+export function handoffItems(d: Readonly<OfficeData>): HandoffItem[] {
+  return d.leads.filter((l) => l.handoff).map((l) => ({
+    ...structuredClone(l.handoff!), leadId: l.id, company: l.company, sector: l.sector, city: l.city, contact: l.contact,
+    phone: l.phone, email: l.email, website: typeof l.metadata.website === "string" ? l.metadata.website : null,
+  })).sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || b.readyAt.localeCompare(a.readyAt)).slice(0, 200);
 }

@@ -14,6 +14,7 @@ const RECENT = 30;
 export const REQUIRES: Partial<Record<string, keyof Connectors>> = {
   prospector: "leadSource", enricher: "enrichment", copywriter: "llm", sequencer: "email",
   messenger: "whatsapp", caller: "voice", scheduler: "calendar",
+  hook_researcher: "llm", intent_analyst: "llm", handoff: "llm",
 };
 
 export async function runTick(d: OfficeData, deps: { rng: Rng; connectors: Connectors; mode: "simulation" | "live"; now?: Date;

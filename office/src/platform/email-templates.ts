@@ -61,6 +61,19 @@ export const templates = {
       r.text,
     ], { label: "Abrir mi oficina", url }, "Recibes este informe por ser propietario del espacio. Puedes desactivarlo en Ajustes → Empresa.")),
 
+  handoffReady: (to: string, workspace: string, h: { company: string; sector: string; city: string; contact: string; phone: string | null; email: string | null;
+    replyText: string | null; brief: { summary: string; whyNow: string; proposal: string; callScript: string[]; likelyObjections: { q: string; a: string }[]; bestTime: string | null } }, url: string) =>
+    mail(to, "handoff_ready", `🔥 Interesado listo: ${h.company} (${h.city})`, layout(`Llama a ${h.company}`, [
+      `${h.company} · ${h.sector} · ${h.city}`,
+      `Contacto: ${h.contact || "—"} · Teléfono: ${h.phone ?? "—"} · Email: ${h.email ?? "—"}${h.brief.bestTime ? ` · Mejor momento: ${h.brief.bestTime}` : ""}`,
+      h.brief.summary,
+      ...(h.replyText ? [`Lo que respondió: «${h.replyText.slice(0, 600)}»`] : []),
+      `Por qué ahora: ${h.brief.whyNow}`,
+      `Qué proponerle: ${h.brief.proposal}`,
+      `Guion: ${h.brief.callScript.map((x, i) => `${i + 1}) ${x}`).join(" ")}`,
+      ...h.brief.likelyObjections.slice(0, 3).map((o) => `Si dice «${o.q}»: ${o.a}`),
+    ], { label: "Abrir la ficha", url }, `Espacio: ${workspace}. Marca en la ficha si le has llamado o has agendado la visita.`)),
+
   paymentFailed: (to: string, workspace: string, url: string) => mail(to, "payment_failed", `No hemos podido cobrar la suscripción de ${workspace}`, layout("Problema con el pago", [
     `No hemos podido cobrar la suscripción de «${workspace}». Actualiza el método de pago para evitar que el servicio se interrumpa.`,
   ], { label: "Actualizar el pago", url })),

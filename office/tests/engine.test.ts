@@ -15,10 +15,10 @@ function engine(seed = 7) {
 const read = (e: Engine) => e.store.read((d) => structuredClone(d) as OfficeData);
 
 describe("catálogo", () => {
-  it("tiene entre 12 y 17 agentes repartidos en las 4 zonas", async () => {
+  it("tiene 20 agentes repartidos en las 4 zonas", async () => {
     const d = await read(engine());
     expect(d.agents.length).toBeGreaterThanOrEqual(12);
-    expect(d.agents.length).toBeLessThanOrEqual(17);
+    expect(d.agents.length).toBe(20);
     expect(new Set(d.agents.map((a) => a.zone))).toEqual(new Set(["command", "leadgen", "outreach", "calling"]));
     expect(new Set(AGENT_IDS).size).toBe(AGENT_IDS.length);
   });

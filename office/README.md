@@ -162,7 +162,7 @@ API: `GET /api/jarvis` (briefing y conversación), `POST /api/jarvis {message}` 
 │        ├─ autonomy.ts    auto-resolución por riesgo, tope de gasto, cambio de día       │
 │        ├─ decisions.ts   ejecución de la opción elegida (humano o autonomía)            │
 │        └─ context.ts     eventos, costes, locks de leads, decisiones                    │
-│  agents/behaviors.ts     comportamiento de los 17 agentes (colas por etapa, capacidad)  │
+│  agents/behaviors.ts     comportamiento de los 20 agentes (colas por etapa, capacidad)  │
 │  brain/shared-brain.ts   reglas/conocimiento/scripts/aprendizajes con ámbito y prioridad│
 │  connectors/             interfaces tipadas · mock (por defecto) · live (Claude/webhooks)│
 │  db/store.ts             almacén en memoria con mutex (un único escritor) + guardado    │
@@ -193,7 +193,7 @@ API: `GET /api/jarvis` (briefing y conversación), `POST /api/jarvis {message}` 
 ```
 office/
 ├─ src/
-│  ├─ domain/        types.ts (todos los tipos) · catalog.ts (zonas, 17 agentes, política, brain semilla)
+│  ├─ domain/        types.ts (todos los tipos) · catalog.ts (zonas, 20 agentes, política, brain semilla)
 │  ├─ agents/        behaviors.ts (lógica de cada agente) · schemas.ts (salidas Zod del LLM)
 │  ├─ brain/         shared-brain.ts
 │  ├─ orchestrator/  engine · tick · director · autonomy · decisions · context · snapshot
@@ -231,7 +231,7 @@ se vuelve a contactar a esa persona por ningún canal.
 
 ---
 
-## 3. Catálogo de agentes (17)
+## 3. Catálogo de agentes (20)
 
 | Zona | Agente | Qué hace | Genera decisiones |
 |---|---|---|---|
@@ -252,6 +252,9 @@ se vuelve a contactar a esa persona por ningún canal.
 | | Objeciones | Usa scripts del Shared Brain; si la objeción es nueva, propone una respuesta para guardarla como script | Objeción |
 | | Agenda | Reserva en el calendario y avisa al CRM | — |
 | | Cierre | Seguimiento tras la reunión; los descuentos siempre necesitan aprobación humana | Approve (riesgo alto) |
+| Outreach | Ganchos | Busca un gancho concreto por empresa (sector + municipio + señal) para el primer email de campaña | — |
+| Calling | Analista de interés | Lee cada respuesta y la clasifica: listo, pregunta (responde por email), más adelante, no, baja, fuera de oficina | — |
+| | Entrega | Prepara la ficha de visita (por qué ahora, propuesta, guion, objeciones) y te la entrega en «🔥 Interesados» | — |
 
 Los prompts y las reglas base de cada agente están en [`src/domain/catalog.ts`](src/domain/catalog.ts).
 

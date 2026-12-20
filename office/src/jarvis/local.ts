@@ -16,7 +16,7 @@ const RISK_ES: Record<string, string> = { low: "bajo", medium: "medio", high: "a
 const STAGE_ES: Record<string, string> = { sourced: "captados", enriched: "enriquecidos", verified: "verificados", qualified: "cualificados",
   contacted: "contactados", replied: "respondieron", meeting: "con reunión", won: "ganados", lost: "perdidos", disqualified: "descartados", unsubscribed: "bajas" };
 
-const HELP = "Puedo, por ejemplo: «¿cómo vamos?», «¿cuánto facturamos?», «¿cuál es mi cuello de botella?», «¿qué fuente rinde más?», «clientes en riesgo», «informe semanal», «¿cómo van los anuncios de Meta?», «¿qué decisiones hay?», «aprueba las de bajo riesgo», «pausa el email», " +
+const HELP = "Puedo, por ejemplo: «¿cómo vamos?», «¿cuánto facturamos?», «¿cuál es mi cuello de botella?», «¿qué fuente rinde más?», «clientes en riesgo», «informe semanal», «¿a quién llamo hoy?», «¿cómo van los anuncios de Meta?», «¿qué decisiones hay?», «aprueba las de bajo riesgo», «pausa el email», " +
   "«reanuda el agente de voz», «¿qué hace el copywriter?», «lanza 50 ciclos», «activa el piloto automático», «busca clínicas en Madrid», " +
   "«¿cómo va el test A/B?», «recuerda: no contactar academias los viernes» o «sube la cuota diaria a 400» (te lo propongo para confirmar).";
 
@@ -57,6 +57,18 @@ export async function interpret(engine: Engine, raw: string, ctx: ToolContext): 
     if (r.propuesta) return `Incluye decisiones de riesgo medio, así que te las dejo propuestas para que las confirmes. Las de riesgo alto o crítico siempre las decides tú.`;
     if (!r.resueltas) return "No hay decisiones de riesgo bajo pendientes. " + (await pendingSummary(ctx));
     return `He resuelto ${r.resueltas} decisiones de riesgo bajo con la opción recomendada: ${r.titulos!.slice(0, 4).join("; ")}${r.titulos!.length > 4 ? "…" : ""}. ` + (await pendingSummary(ctx, true));
+  }
+
+  // Interesados listos (campaña en modo «llamas tú»)
+  if (/(interesad|a quien llamo|a quién llamo|a quien llamar|leads? (listos|calientes)|que visitas|visitas? (tengo|hay)|campana)/.test(t) &&
+    !/(meta|facebook|instagram|anuncio|\bads\b|publicidad)/.test(t)) {
+    const r = await run<{ campana: { nombre: string } | null; pendientesDeLlamar: number; visitasAgendadas: number; totalEntregados: number;
+      interesados: { empresa: string; sector: string; municipio: string; contacto: string; telefono: string | null; estado: string; resumen: string; mejorHora: string | null }[] }>("interesados_listos", {}, ctx);
+    if (!r.campana && !r.totalEntregados) return "No hay ninguna campaña activa. Aplica la campaña de Asturias en Ajustes → Empresa y te iré pasando solo los interesados reales.";
+    if (!r.pendientesDeLlamar) return `Ahora mismo no hay interesados pendientes de llamar. Llevamos ${r.totalEntregados} entregados y ${r.visitasAgendadas} visitas agendadas. Te aviso en cuanto entre el siguiente.`;
+    const top = r.interesados.filter((x) => x.estado === "ready").slice(0, 3)
+      .map((x) => `${x.empresa} (${x.sector}, ${x.municipio})${x.telefono ? `, teléfono ${x.telefono}` : ""}${x.mejorHora ? `, mejor ${x.mejorHora}` : ""}`);
+    return `Tienes ${r.pendientesDeLlamar} interesado${r.pendientesDeLlamar === 1 ? "" : "s"} listo${r.pendientesDeLlamar === 1 ? "" : "s"} para llamar: ${top.join("; ")}. Las fichas de visita están en «Interesados».`;
   }
 
   // Meta Ads (módulo de la agencia)

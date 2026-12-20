@@ -1,0 +1,104 @@
+{
+  "name": "Atlas · Fuente de leads (Asturias, Google Maps)",
+  "nodes": [
+    {
+      "id": "cb35498f-a3f3-5fd2-b5f4-b698fdca7077",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "d90afc31-256f-5f23-8cfe-eb9a3cff7084",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "atlas-leads-asturias",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "28f1844a-70cc-5c4b-903f-41929b94adb6",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',\n  GOOGLE_API_KEY: 'AIza...',                    // Google Cloud → Places API (New)\n  BASE_URL: 'https://places.googleapis.com',\n  // Generado desde la campaña (office/src/campaigns/asturias.ts)\n  MUNICIPIOS: [\"Oviedo\", \"Gijón\", \"Avilés\", \"Siero\", \"Langreo\", \"Mieres\", \"Castrillón\", \"San Martín del Rey Aurelio\", \"Corvera de Asturias\", \"Llanera\", \"Llanes\", \"Cangas de Onís\", \"Villaviciosa\", \"Ribadesella\", \"Cangas del Narcea\", \"Navia\", \"Valdés\", \"Grado\", \"Laviana\", \"Lena\", \"Aller\", \"Gozón\", \"Carreño\", \"Pravia\", \"Tineo\", \"Vegadeo\", \"Piloña\", \"Nava\", \"Colunga\", \"Cabrales\"],\n  SECTORS: {\"hosteleria\": {\"label\": \"hostelería y turismo rural\", \"queries\": [\"hotel rural en {municipio}, Asturias\", \"casa de aldea en {municipio}, Asturias\", \"apartamentos turísticos en {municipio}, Asturias\", \"sidrería en {municipio}, Asturias\", \"restaurante en {municipio}, Asturias\"]}, \"clinicas-dentales\": {\"label\": \"clínica dental\", \"queries\": [\"clínica dental en {municipio}, Asturias\", \"dentista en {municipio}, Asturias\"]}, \"fisioterapia\": {\"label\": \"fisioterapia\", \"queries\": [\"fisioterapia en {municipio}, Asturias\", \"centro de fisioterapia en {municipio}, Asturias\"]}, \"veterinarias\": {\"label\": \"veterinaria\", \"queries\": [\"clínica veterinaria en {municipio}, Asturias\"]}, \"asesorias\": {\"label\": \"gestoría\", \"queries\": [\"gestoría en {municipio}, Asturias\", \"asesoría fiscal en {municipio}, Asturias\", \"asesoría laboral en {municipio}, Asturias\"]}, \"abogados\": {\"label\": \"despacho de abogados\", \"queries\": [\"abogados en {municipio}, Asturias\", \"despacho de abogados en {municipio}, Asturias\"]}, \"inmobiliarias\": {\"label\": \"inmobiliaria\", \"queries\": [\"inmobiliaria en {municipio}, Asturias\", \"agencia inmobiliaria en {municipio}, Asturias\"]}, \"talleres\": {\"label\": \"taller mecánico\", \"queries\": [\"taller mecánico en {municipio}, Asturias\", \"taller de chapa y pintura en {municipio}, Asturias\"]}, \"reformas\": {\"label\": \"construcción y reformas\", \"queries\": [\"empresa de reformas en {municipio}, Asturias\", \"construcción en {municipio}, Asturias\", \"fontanería en {municipio}, Asturias\"]}, \"industria\": {\"label\": \"industria y metal\", \"queries\": [\"empresa de calderería en {municipio}, Asturias\", \"mecanizados en {municipio}, Asturias\", \"empresa industrial en {municipio}, Asturias\"]}, \"agroalimentario\": {\"label\": \"agroalimentario\", \"queries\": [\"quesería en {municipio}, Asturias\", \"llagar de sidra en {municipio}, Asturias\", \"conservera en {municipio}, Asturias\"]}, \"academias\": {\"label\": \"academia\", \"queries\": [\"academia en {municipio}, Asturias\", \"autoescuela en {municipio}, Asturias\", \"centro de formación en {municipio}, Asturias\"]}},\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  const keys = Object.keys(CONFIG.SECTORS);\n  const key = CONFIG.SECTORS[body.source] ? body.source : keys[0];\n  const sector = CONFIG.SECTORS[key];\n  const max = Math.min(20, Math.max(1, Number(body.max) || 10));\n  // Estado persistente del flujo: municipio, búsqueda y página por sector (no se repiten empresas)\n  const state = $getWorkflowStaticData('global');\n  const st = state[key] || (state[key] = { m: 0, q: 0, token: null });\n  const muni = CONFIG.MUNICIPIOS[st.m % CONFIG.MUNICIPIOS.length];\n  const query = sector.queries[st.q % sector.queries.length].replace('{municipio}', muni);\n  const r = await http({\n    method: 'POST', url: `${CONFIG.BASE_URL}/v1/places:searchText`,\n    headers: { 'X-Goog-Api-Key': CONFIG.GOOGLE_API_KEY,\n      'X-Goog-FieldMask': 'places.displayName,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri,places.addressComponents,nextPageToken' },\n    body: { textQuery: query, languageCode: 'es', regionCode: 'ES', pageSize: max, ...(st.token ? { pageToken: st.token } : {}) },\n  });\n  st.token = r.nextPageToken || null;\n  if (!st.token) { st.q += 1; if (st.q % sector.queries.length === 0) st.m += 1; }\n  const city = (p) => (p.addressComponents || []).find((c) => (c.types || []).includes('locality'))?.longText || muni;\n  const leads = (r.places || []).slice(0, max).map((p) => ({\n    company: p.displayName?.text, sector: sector.label, city: city(p),\n    phone: p.internationalPhoneNumber || p.nationalPhoneNumber || null, website: p.websiteUri || undefined, email: null,\n  })).filter((l) => l.company);\n  return reply(200, { leads, query });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "a44ea18d-a28f-5283-8000-f5aa53700aa7",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "9e6693e0-2f65-59c6-8de6-6f12cf68a9a3",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## Atlas · Fuente de leads (Asturias, Google Maps)\nCampaña de Asturias: para cada sector (source) recorre los municipios y las búsquedas, pasando de página para no repetir empresas.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "8d4f1ce352ab5616",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

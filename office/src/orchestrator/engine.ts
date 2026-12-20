@@ -6,18 +6,24 @@ import { buildConnectors, connectorStatuses, officeMode, type Connectors } from 
 import { adapterFromEnv, type PersistenceAdapter } from "@/db/adapters";
 import { Store } from "@/db/store";
 import type { MetaAdsPlan } from "@/connectors/types";
-import type { AutonomyPolicy, Decision, Lead, OfficeSnapshot, PolicyPatch } from "@/domain/types";
+import type { Campaign } from "@/campaigns/asturias";
+import { updateHandoffIn } from "@/agents/campaign";
+import { upsertByTitle } from "@/brain/shared-brain";
+import type { AutonomyPolicy, Decision, HandoffStatus, Lead, OfficeSnapshot, PolicyPatch } from "@/domain/types";
 import { createRng, type Rng, uid } from "@/lib/sim";
 
 import { applyCallOutcome, registerReply } from "@/agents/behaviors";
-import { countFunnel, createDecision, pauseAgent, resumeAgent, type TickCtx } from "./context";
-import { churnClient } from "./money";
+import { countFunnel, createDecision, moveLead, pauseAgent, resumeAgent, type TickCtx } from "./context";
+import { churnClient, closeDeal } from "./money";
 import { track } from "./usage";
 import { DecisionError, resolveDecision } from "./decisions";
 import { buildSnapshot } from "./snapshot";
 import { runTick } from "./tick";
 
 type Listener = (s: OfficeSnapshot) => void;
+
+/** Agentes que en modo «llamas tú» hace la persona (se pausan al aplicar una campaña). */
+const HUMAN_OWNED = new Set(["caller", "messenger", "scheduler", "closer", "objection_handler"]);
 
 export class Engine {
   readonly store: Store;
@@ -39,6 +45,76 @@ export class Engine {
     this.connectors = opts.connectors ?? buildConnectors();
     this.mode = opts.mode ?? officeMode();
     this.rng = opts.rng ?? createRng();
+  }
+
+  // ------------------------------------------------------------ campaña y entrega a humano
+
+  /**
+   * Aplica una campaña: playbook en el Shared Brain, secuencia de emails, fuentes por sector (en demostración),
+   * modo «llamas tú» (los interesados reales se entregan con su ficha de visita) y pausa de los agentes que
+   * harían ese trabajo por su cuenta (llamadas, WhatsApp, agenda y cierre).
+   */
+  async applyCampaign(c: Campaign, opts: { signature?: string; dailySendCap?: number } = {}): Promise<void> {
+    const max = this.limits.maxDailySends;
+    const cap = Math.min(opts.dailySendCap ?? 40, max ?? Infinity);
+    await this.store.mutate((d) => {
+      const now = this.clock().toISOString();
+      const camp: Campaign = { ...structuredClone(c), ...(opts.signature?.trim() ? { signature: opts.signature.trim().slice(0, 600) } : {}) };
+      d.campaign = camp;
+      d.policy.handoff = { ...d.policy.handoff, enabled: true };
+      d.policy.dailySendCap = cap;
+      upsertByTitle(d, { category: "rule", priority: 5, title: `Campaña: ${camp.name}`, tags: ["campaña", camp.region],
+        content: `Oferta: ${camp.offer.name}. ${camp.offer.promise} Llamada a la acción: ${camp.offer.cta}. Región: ${camp.region} ` +
+          `(${camp.municipalities.length} municipios). Un lead está LISTO si: ${camp.readyCriteria.join("; ")}. Los listos se entregan a una persona con ficha de visita; nadie más les escribe ni les llama.`,
+        scope: "all" }, "jarvis", now);
+      for (const sc of camp.sectors) {
+        upsertByTitle(d, { category: "knowledge", priority: 4, title: `Playbook: ${sc.label}`, tags: ["campaña", sc.key],
+          content: `Dolores: ${sc.pains.join("; ")}. Ganchos: ${sc.hooks.join(" | ")}. Idea concreta: ${sc.ideas.join(" | ")}. ` +
+            `Objeciones: ${sc.objections.map((o) => `«${o.q}» → ${o.a}`).join(" | ")}`,
+          scope: ["hooks", "copywriter", "sequencer", "intent", "handoff"] }, "jarvis", now);
+      }
+      // Fuentes por sector: en demostración las simula el Prospector; en real las sirve tu flujo de n8n
+      if (this.mode === "simulation") {
+        d.sources = camp.sectors.map((sc) => ({ id: sc.key, name: `Google Maps · ${sc.label}`, active: true, quality: 0.92, leads: 0, sent: 0, bounces: 0, openedTick: d.counters.tick }));
+      }
+      // Asuntos nuevos para el A/B (el Copywriter los redacta para esta campaña)
+      for (const e of d.experiments) if (e.status === "running") e.status = "decided";
+      for (const a of d.agents) {
+        if (HUMAN_OWNED.has(a.id) && !a.pausedBy) { a.pausedBy = "human"; a.pausedReason = "Modo «llamas tú»: los interesados te llegan a ti con su ficha"; }
+      }
+      d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: now, agentId: "director", type: "learning", message: `Campaña aplicada: ${camp.name}` });
+      d.jarvis.messages.push({ id: uid("jmsg"), role: "jarvis", at: now,
+        text: `Campaña «${camp.name}» en marcha: ${camp.sectors.length} sectores en ${camp.municipalities.length} municipios, secuencia de ${camp.steps.length} emails y hasta ${cap} envíos al día. Solo te pasaré los interesados reales, con su ficha de visita.` });
+    });
+    await this.broadcast();
+  }
+
+  /** La persona actualiza un interesado: llamado, visita, ganado, más adelante (vuelve a nutrición) o descartado. */
+  async updateHandoff(leadId: string, patch: { status?: HandoffStatus; note?: string; visitAt?: string | null }, by: string): Promise<void> {
+    const toCrm = await this.store.mutate((d) => {
+      const lead = d.leads.find((l) => l.id === leadId);
+      if (!lead?.handoff) throw new Error("Interesado no encontrado");
+      const ctx = { d, tick: d.counters.tick, now: this.clock().toISOString(), rng: this.rng, connectors: this.connectors, mode: this.mode, work: new Map() } as TickCtx;
+      updateHandoffIn(ctx, lead, patch, by);
+      if (patch.status === "won" && lead.stage !== "won") {
+        moveLead(ctx, lead, "won", "handoff", `ganado por ${by}`);
+        closeDeal(d, lead, ctx.now);
+        lead.metadata.crmPending = true;
+      } else if (patch.status === "lost" && lead.stage !== "lost") {
+        moveLead(ctx, lead, "lost", "handoff", `descartado por ${by}`);
+      } else if (patch.status === "later") {
+        // Vuelve a la nutrición: el agente le escribirá pasado el plazo de reactivación
+        lead.metadata.softLost = true;
+        lead.metadata.lostTick = ctx.tick;
+        lead.metadata.lostAt = ctx.now;
+        lead.metadata.handoffLater = ctx.now;
+        moveLead(ctx, lead, "lost", "handoff", `más adelante (${by}): vuelve a nutrición`);
+        delete lead.handoff;
+      }
+      return takeCrmPending(d);
+    });
+    await this.flushCrm(toCrm);
+    await this.broadcast();
   }
 
   /**
@@ -152,7 +228,8 @@ export class Engine {
       const timing = { ...d.policy.timing, ...(patch.timing ?? {}) };
       const economics = { ...d.policy.economics, ...(patch.economics ?? {}) };
       const growth = { ...d.policy.growth, ...(patch.growth ?? {}) };
-      d.policy = { ...d.policy, ...patch, thresholds: t, timing, economics, growth };
+      const handoff = { ...d.policy.handoff, ...(patch.handoff ?? {}) };
+      d.policy = { ...d.policy, ...patch, thresholds: t, timing, economics, growth, handoff };
       d.policy.tickMs = Math.min(60_000, Math.max(250, d.policy.tickMs));
       d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: new Date().toISOString(), agentId: "director", type: "system",
         message: `Política actualizada: ${Object.keys(patch).join(", ")}` });
@@ -285,14 +362,14 @@ export class Engine {
   }
 
   /** Desenlaces reales que llegan por webhook (respuesta, rebote, queja, llamada). */
-  async externalEvent(e: { type: "reply" | "bounce" | "spam" | "unsubscribe" | "call" | "meeting" | "payment" | "churn"; leadId?: string; email?: string; positive?: boolean; outcome?: string; objection?: string; showed?: boolean; amount?: number }) {
+  async externalEvent(e: { type: "reply" | "bounce" | "spam" | "unsubscribe" | "call" | "meeting" | "payment" | "churn"; leadId?: string; email?: string; positive?: boolean; outcome?: string; objection?: string; showed?: boolean; amount?: number; text?: string; subject?: string }) {
     await this.store.mutate((d) => {
       const lead = d.leads.find((l) => (e.leadId && l.id === e.leadId) || (e.email && l.email?.toLowerCase() === e.email.toLowerCase()));
       if (!lead) throw new Error("Lead no encontrado");
       const ctx: TickCtx = { d, tick: d.counters.tick, now: new Date().toISOString(), rng: this.rng, connectors: this.connectors, mode: this.mode, work: new Map() };
       const sup = (v: string | null) => { if (v && !d.suppression.includes(v.toLowerCase())) d.suppression.push(v.toLowerCase()); };
       const move = (stage: Lead["stage"], detail: string) => { lead.history.push({ at: ctx.now, agentId: "sequencer", action: `${lead.stage} → ${stage}`, detail }); lead.stage = stage; lead.updatedAt = ctx.now; };
-      if (e.type === "reply" && lead.stage === "contacted") registerReply(ctx, lead, e.positive ?? true);
+      if (e.type === "reply" && lead.stage === "contacted") registerReply(ctx, lead, e.positive ?? true, [e.subject, e.text].filter(Boolean).join("\n"));
       else if (e.type === "bounce") { sup(lead.email); move("disqualified", "rebote (webhook)"); d.events.push({ id: uid("ev"), tick: ctx.tick, timestamp: ctx.now, agentId: "sequencer", type: "email_bounced", message: `Rebote: ${lead.email}`, payload: { leadId: lead.id, sourceId: lead.source } }); }
       else if (e.type === "spam") { sup(lead.email); move("unsubscribed", "queja de spam (webhook)"); d.events.push({ id: uid("ev"), tick: ctx.tick, timestamp: ctx.now, agentId: "sequencer", type: "spam_complaint", message: `Queja de spam: ${lead.company}`, payload: { leadId: lead.id } }); }
       else if (e.type === "unsubscribe") { sup(lead.email); sup(lead.phone); move("unsubscribed", "baja (webhook)"); }

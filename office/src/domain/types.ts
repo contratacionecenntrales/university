@@ -11,7 +11,8 @@ export type AgentKind =
   | "director" | "strategist" | "researcher" | "analyst"
   | "prospector" | "enricher" | "verifier" | "archivist"
   | "copywriter" | "sequencer" | "messenger" | "deliverability" | "ab_tester"
-  | "caller" | "objection_handler" | "scheduler" | "closer";
+  | "caller" | "objection_handler" | "scheduler" | "closer"
+  | "hook_researcher" | "intent_analyst" | "handoff";
 
 export type Channel = "email" | "whatsapp" | "phone";
 
@@ -133,6 +134,8 @@ export interface Lead {
   lockUntilTick: number | null;
   history: LeadHistoryItem[];
   metadata: Record<string, string | number | boolean | null>;
+  /** Entrega a una persona: el lead está listo para que le llames y le visites (lo gestiona el humano). */
+  handoff?: Handoff;
   /** Solo en ganados: qué compró y por cuánto. */
   deal?: Deal | null;
   createdAt: string;
@@ -275,6 +278,8 @@ export interface AutonomyPolicy {
   };
   /** Economía: tipo de cambio y costes fijos para calcular el CAC real. */
   /** Palancas de crecimiento activables. */
+  /** Modo «llamas tú»: los interesados reales se entregan a una persona con su ficha de visita. */
+  handoff: { enabled: boolean };
   growth: {
     /** Lead magnet: la auditoría gratuita genera leads inbound (ya interesados). */
     leadMagnet: boolean;
@@ -400,7 +405,8 @@ export interface WeeklyReport {
 }
 
 /** Cambio parcial de política (los objetos anidados también admiten parciales). */
-export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics" | "growth">> & {
+export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics" | "growth" | "handoff">> & {
+  handoff?: Partial<AutonomyPolicy["handoff"]>;
   growth?: Partial<AutonomyPolicy["growth"]>;
   thresholds?: Partial<AutonomyPolicy["thresholds"]>;
   timing?: Partial<AutonomyPolicy["timing"]>;
@@ -471,6 +477,35 @@ export interface JarvisState {
 }
 
 /** Estado completo persistido. */
+/** Categoría de una respuesta según el Analista de interés. */
+export type IntentCategory = "listo" | "pregunta" | "mas_adelante" | "no_interesado" | "baja" | "fuera_oficina";
+
+export interface VisitBrief {
+  /** Resumen en 2-3 frases: quién es, qué ha dicho y qué quiere. */
+  summary: string;
+  whyNow: string;
+  hook: string;
+  /** Qué ofrecerle en concreto (oficina virtual adaptada a su caso). */
+  proposal: string;
+  callScript: string[];
+  likelyObjections: { q: string; a: string }[];
+  bestTime: string | null;
+}
+
+export type HandoffStatus = "ready" | "called" | "visit" | "won" | "later" | "lost";
+
+export interface Handoff {
+  status: HandoffStatus;
+  readyAt: string;
+  updatedAt: string;
+  intent: { category: IntentCategory; reason: string; signals: string[] };
+  replyText: string | null;
+  brief: VisitBrief;
+  visitAt: string | null;
+  notifiedAt: string | null;
+  notes: { at: string; by: string; text: string }[];
+}
+
 export interface OfficeData {
   version: 1;
   agents: Agent[];
@@ -488,6 +523,8 @@ export interface OfficeData {
   jarvis: JarvisState;
   clients: ClientRecord[];
   reports: WeeklyReport[];
+  /** Campaña comercial activa (sectores, ganchos, secuencia y criterios de entrega). */
+  campaign?: import("@/campaigns/asturias").Campaign | null;
 }
 
 export interface GlobalMetrics {
@@ -520,6 +557,20 @@ export interface OfficeSnapshot {
   connectors: ConnectorStatus[];
   jarvis: { mode: "mock" | "live"; messages: JarvisMessage[]; proposals: JarvisProposal[] };
   economics: import("@/orchestrator/economics").Economics;
+  /** Bandeja de interesados entregados a una persona (con su ficha de visita). */
+  handoff: HandoffItem[];
+  campaign: { id: string; name: string; region: string; sectors: number; municipalities: number; signatureSet: boolean } | null;
+}
+
+export interface HandoffItem extends Handoff {
+  leadId: string;
+  company: string;
+  sector: string;
+  city: string;
+  contact: string;
+  phone: string | null;
+  email: string | null;
+  website: string | null;
 }
 
 export interface ConnectorStatus {

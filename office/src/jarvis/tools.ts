@@ -190,6 +190,24 @@ export const TOOLS: JarvisTool[] = [
   }),
 
   tool({
+    name: "interesados_listos", level: "read",
+    description: "Interesados reales listos para que el humano les llame y les visite (campaña en modo «llamas tú»), con su ficha: qué dijeron, " +
+      "por qué ahora, qué proponer, mejor hora y teléfono. Úsala cuando pregunten a quién llamar, qué interesados hay o cómo va la campaña.",
+    schema: z.object({ estado: z.enum(["pendientes", "todos"]).optional() }),
+    run: async ({ estado }, ctx) => read(ctx, (d) => {
+      const list = d.leads.filter((l) => l.handoff && (estado === "todos" || l.handoff.status === "ready" || l.handoff.status === "called"));
+      return {
+        campana: d.campaign ? { nombre: d.campaign.name, modoLlamasTu: d.policy.handoff.enabled } : null,
+        totalEntregados: d.leads.filter((l) => l.handoff).length,
+        pendientesDeLlamar: d.leads.filter((l) => l.handoff?.status === "ready").length,
+        visitasAgendadas: d.leads.filter((l) => l.handoff?.status === "visit").length,
+        interesados: list.slice(0, 10).map((l) => ({ empresa: l.company, sector: l.sector, municipio: l.city, contacto: l.contact, telefono: l.phone,
+          estado: l.handoff!.status, resumen: l.handoff!.brief.summary, proponer: l.handoff!.brief.proposal, mejorHora: l.handoff!.brief.bestTime })),
+      };
+    }),
+  }),
+
+  tool({
     name: "meta_ads_analizar", level: "read",
     description: "Analiza la cuenta de Meta Ads (Facebook/Instagram) con el módulo de la agencia: KPIs del periodo frente al anterior, " +
       "qué anuncios pausar, escalar o iterar (con el motivo) y alertas. Sin backend conectado usa la cuenta DEMO (datos ficticios): dilo. " +

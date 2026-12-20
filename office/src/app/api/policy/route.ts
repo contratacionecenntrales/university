@@ -18,6 +18,7 @@ const Patch = z.object({
   directorEveryTicks: z.number().int().min(1).max(1000).optional(),
   maxActiveLeads: z.number().int().min(100).max(1_000_000).optional(),
   simTicksPerDay: z.number().int().min(10).max(100000).optional(),
+  handoff: z.object({ enabled: z.boolean().optional() }).strict().optional(),
   growth: z.object({
     leadMagnet: z.boolean().optional(),
     inboundPerDay: z.number().int().min(0).max(500).optional(),

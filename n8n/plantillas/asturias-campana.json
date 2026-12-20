@@ -1,0 +1,128 @@
+{
+  "campaign": "asturias-oficinas-virtuales",
+  "municipalities": [
+    "Oviedo",
+    "Gijón",
+    "Avilés",
+    "Siero",
+    "Langreo",
+    "Mieres",
+    "Castrillón",
+    "San Martín del Rey Aurelio",
+    "Corvera de Asturias",
+    "Llanera",
+    "Llanes",
+    "Cangas de Onís",
+    "Villaviciosa",
+    "Ribadesella",
+    "Cangas del Narcea",
+    "Navia",
+    "Valdés",
+    "Grado",
+    "Laviana",
+    "Lena",
+    "Aller",
+    "Gozón",
+    "Carreño",
+    "Pravia",
+    "Tineo",
+    "Vegadeo",
+    "Piloña",
+    "Nava",
+    "Colunga",
+    "Cabrales"
+  ],
+  "sectors": {
+    "hosteleria": {
+      "label": "hostelería y turismo rural",
+      "queries": [
+        "hotel rural en {municipio}, Asturias",
+        "casa de aldea en {municipio}, Asturias",
+        "apartamentos turísticos en {municipio}, Asturias",
+        "sidrería en {municipio}, Asturias",
+        "restaurante en {municipio}, Asturias"
+      ]
+    },
+    "clinicas-dentales": {
+      "label": "clínica dental",
+      "queries": [
+        "clínica dental en {municipio}, Asturias",
+        "dentista en {municipio}, Asturias"
+      ]
+    },
+    "fisioterapia": {
+      "label": "fisioterapia",
+      "queries": [
+        "fisioterapia en {municipio}, Asturias",
+        "centro de fisioterapia en {municipio}, Asturias"
+      ]
+    },
+    "veterinarias": {
+      "label": "veterinaria",
+      "queries": [
+        "clínica veterinaria en {municipio}, Asturias"
+      ]
+    },
+    "asesorias": {
+      "label": "gestoría",
+      "queries": [
+        "gestoría en {municipio}, Asturias",
+        "asesoría fiscal en {municipio}, Asturias",
+        "asesoría laboral en {municipio}, Asturias"
+      ]
+    },
+    "abogados": {
+      "label": "despacho de abogados",
+      "queries": [
+        "abogados en {municipio}, Asturias",
+        "despacho de abogados en {municipio}, Asturias"
+      ]
+    },
+    "inmobiliarias": {
+      "label": "inmobiliaria",
+      "queries": [
+        "inmobiliaria en {municipio}, Asturias",
+        "agencia inmobiliaria en {municipio}, Asturias"
+      ]
+    },
+    "talleres": {
+      "label": "taller mecánico",
+      "queries": [
+        "taller mecánico en {municipio}, Asturias",
+        "taller de chapa y pintura en {municipio}, Asturias"
+      ]
+    },
+    "reformas": {
+      "label": "construcción y reformas",
+      "queries": [
+        "empresa de reformas en {municipio}, Asturias",
+        "construcción en {municipio}, Asturias",
+        "fontanería en {municipio}, Asturias"
+      ]
+    },
+    "industria": {
+      "label": "industria y metal",
+      "queries": [
+        "empresa de calderería en {municipio}, Asturias",
+        "mecanizados en {municipio}, Asturias",
+        "empresa industrial en {municipio}, Asturias"
+      ]
+    },
+    "agroalimentario": {
+      "label": "agroalimentario",
+      "queries": [
+        "quesería en {municipio}, Asturias",
+        "llagar de sidra en {municipio}, Asturias",
+        "conservera en {municipio}, Asturias"
+      ]
+    },
+    "academias": {
+      "label": "academia",
+      "queries": [
+        "academia en {municipio}, Asturias",
+        "autoescuela en {municipio}, Asturias",
+        "centro de formación en {municipio}, Asturias"
+      ]
+    }
+  }
+}

@@ -121,6 +121,24 @@ export class EngineRegistry {
     });
   }
 
+  /** Interesados listos aún no avisados por email. */
+  async pendingHandoffs(workspaceId: string) {
+    const e = this.entries.get(workspaceId);
+    if (!e) return [];
+    await e.boot.catch(() => undefined);
+    return e.engine.store.read((d) => d.leads.filter((l) => l.handoff?.status === "ready" && !l.handoff.notifiedAt).map((l) => ({
+      leadId: l.id, company: l.company, sector: l.sector, city: l.city, contact: l.contact, phone: l.phone, email: l.email,
+      replyText: l.handoff!.replyText, brief: structuredClone(l.handoff!.brief),
+    })));
+  }
+
+  async markHandoffNotified(workspaceId: string, leadIds: string[]) {
+    const e = this.entries.get(workspaceId);
+    if (!e || !leadIds.length) return;
+    const ids = new Set(leadIds);
+    await e.engine.store.mutate((d) => { const now = new Date().toISOString(); for (const l of d.leads) if (l.handoff && ids.has(l.id)) l.handoff.notifiedAt = now; });
+  }
+
   /** Para pruebas y la consola: espacios cargados en memoria. */
   loaded(): string[] { return [...this.entries.keys()]; }
 }

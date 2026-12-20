@@ -35,7 +35,7 @@ export function Settings({ me, initialTab }: { me: Me; initialTab?: string }) {
         ))}
       </div>
       <div className="mt-6">
-        {tab === "company" && <CompanyTab me={me} />}
+        {tab === "company" && <><CampaignCard me={me} /><CompanyTab me={me} /></>}
         {tab === "connections" && <ConnectionsTab me={me} />}
         {tab === "team" && <TeamTab me={me} />}
         {tab === "billing" && <BillingTab me={me} />}
@@ -58,6 +58,52 @@ function Card({ title, children, desc }: { title: string; desc?: string; childre
 function Notice({ msg }: { msg: { ok: boolean; text: string } | null }) {
   if (!msg) return null;
   return <p role={msg.ok ? "status" : "alert"} className={`mt-3 text-sm ${msg.ok ? "text-working" : "text-paused"}`}>{msg.text}</p>;
+}
+
+// ------------------------------------------------------------------ campaña
+
+interface CampaignInfo { id: string; name: string; region: string; sectors: string[]; municipalities: number; steps: number;
+  offer: { name: string; promise: string; cta: string }; signature: string; readyCriteria: string[] }
+
+function CampaignCard({ me }: { me: Me }) {
+  const w = me.current!;
+  const [list, setList] = useState<CampaignInfo[]>([]);
+  const [active, setActive] = useState<{ id: string; name: string } | null>(null);
+  const [signature, setSignature] = useState("");
+  const [cap, setCap] = useState(Math.min(40, w.kind === "live" ? w.planInfo.maxDailySends : 40));
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void fetch("/api/workspace/campaign", { cache: "no-store" }).then((r) => r.json()).then((l: CampaignInfo[]) => { if (Array.isArray(l)) { setList(l); setSignature((x) => x || l[0]?.signature || ""); } });
+    void fetch("/api/state", { cache: "no-store" }).then((r) => r.json()).then((st: { campaign?: { id: string; name: string } | null }) => setActive(st.campaign ?? null));
+  }, []);
+  const c = list[0];
+  if (!c) return null;
+  const apply = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      await postJson("/api/workspace/campaign", "POST", { preset: c.id, signature, dailySendCap: cap });
+      setActive({ id: c.id, name: c.name });
+      setMsg({ ok: true, text: "Campaña aplicada. Los agentes empiezan a buscar empresas y a escribirles; solo te pasarán los interesados reales (botón 🔥 Interesados en la oficina)." });
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  };
+  return (
+    <Card title={`Campaña: ${c.name}`} desc={`${c.sectors.length} sectores en ${c.municipalities} municipios de ${c.region} · secuencia de ${c.steps} emails · tú solo recibes a los interesados listos para llamar y visitar.`}>
+      <div className="space-y-3 text-sm" data-testid="campaign-card">
+        {active && <p className="rounded-lg border border-working/40 bg-working/10 p-2 text-working">● Activa: {active.name}. Puedes volver a aplicarla para cambiar la firma o el volumen.</p>}
+        <p><b>Oferta:</b> {c.offer.name}. {c.offer.promise}</p>
+        <p className="text-muted"><b className="text-fg">Sectores:</b> {c.sectors.join(", ")}.</p>
+        <p className="text-muted"><b className="text-fg">Te paso un lead cuando:</b> {c.readyCriteria.join(" · ")}.</p>
+        <label className="block space-y-1"><span>Tu firma (obligatorio identificarte: nombre, empresa y teléfono)</span>
+          <textarea aria-label="Firma de la campaña" className={`${inputCls} h-20 font-mono text-xs`} value={signature} onChange={(e) => setSignature(e.target.value)} /></label>
+        <label className="block space-y-1"><span>Emails al día: <b>{cap}</b> (empieza bajo con un dominio nuevo y sube poco a poco)</span>
+          <input type="range" min={10} max={w.kind === "live" ? w.planInfo.maxDailySends : 200} step={5} value={cap} onChange={(e) => setCap(Number(e.target.value))} className="w-full" /></label>
+        <Button variant="primary" disabled={busy || signature.includes("[Tu nombre]") || signature.trim().length < 10} onClick={() => void apply()}>{busy ? "Aplicando…" : active ? "Volver a aplicar" : "Aplicar campaña"}</Button>
+        {signature.includes("[Tu nombre]") && <p className="text-xs text-needs">Sustituye los marcadores de la firma por tus datos reales.</p>}
+        <Notice msg={msg} />
+      </div>
+    </Card>
+  );
 }
 
 // ------------------------------------------------------------------ empresa

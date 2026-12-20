@@ -1,5 +1,5 @@
 import { getEngines } from "./platform/engines";
-import { runBillingNotices, runReportEmails } from "./platform/notify";
+import { runBillingNotices, runHandoffEmails, runReportEmails } from "./platform/notify";
 import { getPlatform } from "./platform/service";
 
 if (process.env.SKIP_BOOT !== "1") {
@@ -11,4 +11,6 @@ if (process.env.SKIP_BOOT !== "1") {
   };
   setTimeout(tick, 60_000).unref();
   setInterval(tick, 3_600_000).unref();
+  // Interesados listos: aviso por email en cuanto aparecen (cada 5 minutos)
+  setInterval(() => { runHandoffEmails(getPlatform(), getEngines()).catch((e) => console.error("[plataforma] avisos de interesados", e)); }, 300_000).unref();
 }

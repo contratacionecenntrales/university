@@ -25,6 +25,7 @@ marketing/auditorías y oficinas virtuales.
 
 - **Despliegue paso a paso** (VPS + Docker + HTTPS + copias): [`docs/DESPLIEGUE.md`](docs/DESPLIEGUE.md).
   `cp .env.prod.example .env` → rellenar → `docker compose up -d --build`.
+- **Campaña Asturias** (oficinas virtuales con IA, «solo te paso los interesados»): [`docs/CAMPANA-ASTURIAS.md`](docs/CAMPANA-ASTURIAS.md).
 - **Integración continua**: `.github/workflows/ci.yml` (Python, tipos, unitarias con PostgreSQL, build,
   integración y navegador, imágenes Docker; plantillas de n8n con n8n real bajo demanda).
 - **Plantillas de n8n por canal** (email, leads, enriquecimiento, calendario, voz y eventos de vuelta):
@@ -40,7 +41,7 @@ consola de plataforma, auditoría y RGPD. Detalles en [`office/README.md`](offic
 
 ## Oficina Virtual Autónoma (Next.js) — `office/`
 
-Aplicación independiente en Next.js + TypeScript + Tailwind, con 17 agentes, Shared Brain, Director,
+Aplicación independiente en Next.js + TypeScript + Tailwind, con 20 agentes, Shared Brain, Director,
 Autonomy Engine y Lead Vault. Funciona en modo simulación sin claves, y en modo real con Claude y
 webhooks. Puede enviar las reuniones agendadas a este backend Python (`AGENCY_API_URL`).
 Instrucciones en [`office/README.md`](office/README.md).

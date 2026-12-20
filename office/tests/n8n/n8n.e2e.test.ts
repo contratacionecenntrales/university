@@ -42,6 +42,12 @@ function startFake(): Promise<void> {
       const send = (code: number, data: unknown) => { res.statusCode = code; res.setHeader("content-type", "application/json"); res.end(JSON.stringify(data)); };
       const p = u.pathname;
       if (p === "/emails") return req.headers.authorization === "Bearer re_fake" ? send(200, { id: "em_123" }) : send(401, { message: "bad key" });
+      if (p === "/v1/places:searchText" && /Asturias/.test((body as { textQuery: string }).textQuery)) {
+        const q = body as { textQuery: string; pageToken?: string };
+        // Las veterinarias tienen segunda página: el flujo debe pedirla con pageToken antes de cambiar de municipio
+        const more = q.textQuery.startsWith("clínica veterinaria") && !q.pageToken;
+        return send(200, { places: [{ displayName: { text: `Negocio ${q.textQuery}${q.pageToken ? " p2" : ""}` }, websiteUri: "https://asturias.example" }], ...(more ? { nextPageToken: "pagina-2" } : {}) });
+      }
       if (p === "/v1/places:searchText") return send(200, { places: [
         { displayName: { text: "Clínica Dental Sol" }, internationalPhoneNumber: "+34 910 000 001", websiteUri: "https://dentalsol.example", addressComponents: [{ longText: "Madrid", types: ["locality"] }] },
         { displayName: { text: "Sonrisas Centro" }, nationalPhoneNumber: "910 000 002", websiteUri: "https://sonrisas.example", addressComponents: [{ longText: "Madrid", types: ["locality"] }] },
@@ -59,7 +65,7 @@ function startFake(): Promise<void> {
 
 // ------------------------------------------------------------------ preparación de las plantillas (como haría el cliente)
 function configure(platform: TestServer, dir: string) {
-  for (const f of readdirSync(TEMPLATES).filter((x) => x.endsWith(".json"))) {
+  for (const f of readdirSync(TEMPLATES).filter((x) => x.endsWith(".json") && x !== "asturias-campana.json")) {
     const wf = JSON.parse(readFileSync(path.join(TEMPLATES, f), "utf8"));
     const node = wf.nodes.find((n: { name: string }) => n.name === "Procesar");
     let js: string = node.parameters.jsCode;
@@ -168,6 +174,26 @@ describe.skipIf(!hasDocker)("plantillas de n8n (n8n real + proveedores falsos + 
     expect(leads.items.find((l) => l.company === "Clínica Dental Sol")!.email).toBe("direccion@dentalsol.example");
   });
 
+  it("campaña Asturias: rota municipios, búsquedas y páginas sin repetir (estado guardado en n8n)", async () => {
+    const src = new WebhookLeadSource(`${N8N}/webhook/atlas-leads-asturias`, TOKEN);
+    const queries = async (source: string, n: number) => {
+      const out: string[] = [];
+      for (let i = 0; i < n; i++) {
+        const r = await src.fetch(source, 5);
+        expect(r.leads[0]).toMatchObject({ sector: expect.any(String), source });
+        const body = calls.filter((c) => c.path === "/v1/places:searchText").at(-1)!.body as { textQuery: string; pageToken?: string };
+        out.push(`${body.textQuery}${body.pageToken ? ` [${body.pageToken}]` : ""}`);
+      }
+      return out;
+    };
+    // Dos búsquedas por municipio para las clínicas dentales y luego el municipio siguiente
+    expect(await queries("clinicas-dentales", 3)).toEqual(["clínica dental en Oviedo, Asturias", "dentista en Oviedo, Asturias", "clínica dental en Gijón, Asturias"]);
+    // Con segunda página: la pide antes de pasar a Gijón
+    expect(await queries("veterinarias", 3)).toEqual(["clínica veterinaria en Oviedo, Asturias", "clínica veterinaria en Oviedo, Asturias [pagina-2]", "clínica veterinaria en Gijón, Asturias"]);
+    // Cada sector lleva su propio avance
+    expect(await queries("clinicas-dentales", 1)).toEqual(["dentista en Gijón, Asturias"]);
+  });
+
   it("conectores de la plataforma contra n8n: email, calendario, voz, enriquecimiento y Apify con el contrato exacto", async () => {
     const email = await new WebhookMessaging("email", `${N8N}/webhook/atlas-email`, TOKEN)
       .send({ leadId: "lead_e2e_1", to: "direccion@dentalsol.example", subject: "Llamadas perdidas", body: "Hola Marta,\n¿hablamos?", variantId: null });
@@ -207,6 +233,13 @@ describe.skipIf(!hasDocker)("plantillas de n8n (n8n real + proveedores falsos + 
     const r2 = await hook("atlas-events", { from: "Info <info@respuesta.example>", subject: "Re: llamadas", text: "Por favor, dadme de baja" });
     expect(await r2.json()).toMatchObject({ forwarded: { type: "unsubscribe", email: "info@respuesta.example" } });
     expect((await find("Dental Respuesta")).stage).toBe("unsubscribed");
+    // Respuesta con interés: llega con su texto (lo lee el Analista de interés)
+    await fetch(`${s.url}/api/webhooks/${s.workspaceId}/leads`, { method: "POST", headers: { "content-type": "application/json", "x-webhook-secret": s.webhookSecret },
+      body: JSON.stringify({ source: "web", leads: [{ company: "Fisio Interesada", email: "hola@fisio-interesada.example" }] }) });
+    const r2b = await hook("atlas-events", { from: "hola@fisio-interesada.example", subject: "Re: una idea", text: "Me interesa, llámeme mañana por la mañana" });
+    expect(await r2b.json()).toMatchObject({ forwarded: { type: "reply", email: "hola@fisio-interesada.example", text: "Me interesa, llámeme mañana por la mañana", subject: "Re: una idea" } });
+    // (Solo cuenta como respuesta si ya se le había escrito; un lead sin contactar no cambia de etapa)
+    expect((await find("Fisio Interesada")).stage).toBe("sourced");
     // Informe de fin de llamada de Vapi → evento «call» en la plataforma
     const r3 = await hook("atlas-voice-result", { message: { type: "end-of-call-report", endedReason: "customer-ended-call",
       call: { metadata: { leadId: target.id } }, analysis: { structuredData: { outcome: "do_not_call" } } } });

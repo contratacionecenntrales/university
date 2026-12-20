@@ -20,7 +20,9 @@ export class MockLlm implements LlmConnector {
       switch (req.schemaName) {
         case "VariantDraft":
           return {
-            subject: rng.pick(["¿Cuántas llamadas pierden fuera de horario?", "Una idea para su agenda", "15 minutos para ahorrar horas"]),
+            subject: /campaña/.test(req.prompt)
+              ? rng.pick(["Una idea para {{empresa}}", "Pregunta rápida sobre {{empresa}}", "{{empresa}}: llamadas que se pierden", "Para {{empresa}}, en {{ciudad}}"])
+              : rng.pick(["¿Cuántas llamadas pierden fuera de horario?", "Una idea para su agenda", "15 minutos para ahorrar horas"]),
             body: "Buenos días {{contacto}},\n\nAyudamos a negocios de {{sector}} en {{ciudad}} a no perder llamadas ni citas fuera de horario con un asistente de IA.\n\n¿Le encaja una llamada de 15 minutos esta semana?",
             angle: rng.pick(["llamadas perdidas", "ahorro de tiempo", "caso de éxito del sector"]),
           };
@@ -30,6 +32,17 @@ export class MockLlm implements LlmConnector {
           return { headline: "Ciclo de dirección completado", summary: "Embudo estable. Revisar experimentos con muestra suficiente.", learnings: [] };
         case "ObjectionResponse":
           return { response: "Entiendo. Le propongo empezar por una auditoría breve sin compromiso y valorar después.", newScriptTitle: "Objeción nueva" };
+        case "LeadHook":
+          return { hook: "En temporada alta, muchas llamadas llegan justo cuando no hay nadie libre para cogerlas." };
+        case "IntentClassification":
+          return /llam|visita|cuándo|cuando|interes|precio|sí|si,/i.test(req.prompt)
+            ? { category: "listo", reason: "Pide que le llamen", signals: ["llámeme"], bestTime: null, phone: null }
+            : { category: "no_interesado", reason: "No le interesa", signals: [], bestTime: null, phone: null };
+        case "ReplyAnswer":
+          return { subject: "Re: su pregunta", body: "Gracias por responder. Se lo enseño en 20 minutos en su negocio; ¿le viene bien esta semana?" };
+        case "VisitBriefOut":
+          return { summary: "Interesado en una visita.", whyNow: "Pierde llamadas en horas punta.", hook: "Llamadas perdidas", proposal: "Oficina virtual con IA",
+            callScript: ["Saluda", "Pregunta por las llamadas perdidas", "Propón la visita"], likelyObjections: [{ q: "Es caro", a: "Se compara con lo que se pierde" }], bestTime: null };
         default:
           throw new Error(`MockLlm: sin respuesta para ${req.schemaName}`);
       }

@@ -34,6 +34,8 @@ COMMON_TAIL = r"""
 }
 """.strip("\n")
 
+ASTURIAS = json.loads((OUT / "asturias-campana.json").read_text(encoding="utf-8"))
+
 FLOWS = {
     # ------------------------------------------------------------------ EMAIL
     "email-resend": {
@@ -89,6 +91,39 @@ FLOWS = {
     phone: p.internationalPhoneNumber || p.nationalPhoneNumber || null, website: p.websiteUri || undefined, email: null,
   })).filter((l) => l.company);
   return reply(200, { leads });""",
+    },
+    "leads-asturias": {
+        "name": "Atlas · Fuente de leads (Asturias, Google Maps)",
+        "path": "atlas-leads-asturias",
+        "doc": "Campaña de Asturias: para cada sector (source) recorre los municipios y las búsquedas, pasando de página para no repetir empresas.",
+        "config": "const CONFIG = {\n  TOKEN: '',\n  GOOGLE_API_KEY: 'AIza...',                    // Google Cloud → Places API (New)\n  BASE_URL: 'https://places.googleapis.com',\n"
+                  + "  // Generado desde la campaña (office/src/campaigns/asturias.ts)\n"
+                  + f"  MUNICIPIOS: {json.dumps(ASTURIAS['municipalities'], ensure_ascii=False)},\n"
+                  + f"  SECTORS: {json.dumps(ASTURIAS['sectors'], ensure_ascii=False)},\n}};",
+        "code": r"""
+  const keys = Object.keys(CONFIG.SECTORS);
+  const key = CONFIG.SECTORS[body.source] ? body.source : keys[0];
+  const sector = CONFIG.SECTORS[key];
+  const max = Math.min(20, Math.max(1, Number(body.max) || 10));
+  // Estado persistente del flujo: municipio, búsqueda y página por sector (no se repiten empresas)
+  const state = $getWorkflowStaticData('global');
+  const st = state[key] || (state[key] = { m: 0, q: 0, token: null });
+  const muni = CONFIG.MUNICIPIOS[st.m % CONFIG.MUNICIPIOS.length];
+  const query = sector.queries[st.q % sector.queries.length].replace('{municipio}', muni);
+  const r = await http({
+    method: 'POST', url: `${CONFIG.BASE_URL}/v1/places:searchText`,
+    headers: { 'X-Goog-Api-Key': CONFIG.GOOGLE_API_KEY,
+      'X-Goog-FieldMask': 'places.displayName,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri,places.addressComponents,nextPageToken' },
+    body: { textQuery: query, languageCode: 'es', regionCode: 'ES', pageSize: max, ...(st.token ? { pageToken: st.token } : {}) },
+  });
+  st.token = r.nextPageToken || null;
+  if (!st.token) { st.q += 1; if (st.q % sector.queries.length === 0) st.m += 1; }
+  const city = (p) => (p.addressComponents || []).find((c) => (c.types || []).includes('locality'))?.longText || muni;
+  const leads = (r.places || []).slice(0, max).map((p) => ({
+    company: p.displayName?.text, sector: sector.label, city: city(p),
+    phone: p.internationalPhoneNumber || p.nationalPhoneNumber || null, website: p.websiteUri || undefined, email: null,
+  })).filter((l) => l.company);
+  return reply(200, { leads, query });""",
     },
     "leads-apify": {
         "name": "Atlas · Fuente de leads (Apify)",
@@ -249,7 +284,9 @@ FLOWS = {
   else if (body.from && (body.text || body.subject)) {
     const t = `${body.subject || ''} ${body.text || ''}`.toLowerCase();
     const optOut = CONFIG.OPT_OUT.some((w) => t.includes(w));
-    event = optOut ? { type: 'unsubscribe', email: email(body.from) } : { type: 'reply', email: email(body.from), positive: true };
+    // El texto viaja a la plataforma: el Analista de interés decide si es un interesado listo
+    event = optOut ? { type: 'unsubscribe', email: email(body.from) }
+      : { type: 'reply', email: email(body.from), positive: true, subject: String(body.subject || '').slice(0, 500), text: String(body.text || '').slice(0, 10000) };
   }
   if (!event || !event.email) return reply(200, { ignored: true });
   await send(event);

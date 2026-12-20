@@ -14,6 +14,7 @@
     "test:integration": "next build && vitest run -c vitest.integration.config.ts",
     "test:all": "vitest run && npm run test:integration",
     "soak": "tsx --tsconfig tsconfig.json scripts/soak.ts",
+    "campaign:export": "tsx --tsconfig tsconfig.json scripts/export-campaign.ts && python3 ../n8n/plantillas/generar.py",
     "test:postgres": "vitest run tests/postgres.test.ts",
     "test:n8n": "vitest run -c vitest.n8n.config.ts"
   },

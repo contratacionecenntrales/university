@@ -51,7 +51,7 @@ describe("migración de datos antiguos", () => {
       policy: { autopilot: true, thresholds: { bounceRatePct: 7 } },
     } as never;
     const d = migrate(old);
-    expect(d.agents).toHaveLength(17);
+    expect(d.agents).toHaveLength(20);
     const seq = d.agents.find((a) => a.id === "sequencer")!;
     expect(seq.pausedReason).toBe("vacaciones");
     expect(seq.metrics.tasksTotal).toBe(99);

@@ -7,6 +7,8 @@ import { OFFERS } from "@/domain/offers";
 import { fakeCompany, fakeContact, SECTOR_AFFINITY, uid } from "@/lib/sim";
 import { addUpsell, closeDeal, pickOfferVariant, revenuePerOffer } from "@/orchestrator/money";
 import { track } from "@/orchestrator/usage";
+import { sectorOf } from "@/campaigns/asturias";
+import { campaignEmail, handoffAgent, hookResearcher, intentAnalyst } from "./campaign";
 import {
   agent, charge, claim, countFunnel, createDecision, did, emit, fail, isSuppressed, moveLead, queue, release, suppress, waited, type TickCtx,
 } from "@/orchestrator/context";
@@ -66,6 +68,32 @@ function socialProof(ctx: TickCtx, sector: string): { sector: number; total: num
   return { sector: s, total: t };
 }
 
+/** Demostración con campaña: empresa del sector y municipio de la campaña (sin ciudades de otras regiones en el nombre). */
+function campaignize<T extends { company: string; sector: string; city: string }>(ctx: TickCtx, c: T, sectorKey?: string): T {
+  const camp = ctx.d.campaign;
+  if (!camp || ctx.mode !== "simulation") return c;
+  const sector = (sectorKey && sectorOf(camp, sectorKey)) || ctx.rng.pick(camp.sectors);
+  const base = c.company.endsWith(` ${c.city}`) ? c.company.slice(0, -(c.city.length + 1)) : c.company;
+  // Nombre coherente con el sector de la campaña (simulación): «Clínica Dental Ribera», no «Talleres Ribera» para una academia
+  const prefixes = SIM_PREFIX[sector.key];
+  const company = prefixes ? `${ctx.rng.pick(prefixes)} ${base.split(" ").at(-1)}` : base;
+  return { ...c, company, sector: sector.label, city: ctx.rng.pick(camp.municipalities) };
+}
+const SIM_PREFIX: Record<string, string[]> = {
+  hosteleria: ["Hotel Rural", "Casa de Aldea", "Sidrería", "Restaurante", "Apartamentos"],
+  "clinicas-dentales": ["Clínica Dental", "Dental", "Odontología"],
+  fisioterapia: ["Fisio", "Fisioterapia", "Centro de Fisioterapia"],
+  veterinarias: ["Clínica Veterinaria", "Veterinaria", "Hospital Veterinario"],
+  asesorias: ["Asesoría", "Gestoría", "Asesores"],
+  abogados: ["Abogados", "Bufete", "Despacho"],
+  inmobiliarias: ["Inmobiliaria", "Fincas", "Casas"],
+  talleres: ["Talleres", "Taller", "Automoción"],
+  reformas: ["Reformas", "Construcciones", "Obras"],
+  industria: ["Metalúrgica", "Calderería", "Industrias"],
+  agroalimentario: ["Quesería", "Conservas", "Lácteos"],
+  academias: ["Academia", "Centro de Estudios", "Escuela"],
+};
+
 /** Lead magnet: la auditoría gratuita atrae leads que YA piden reunión (inbound). Solo en simulación: en real llegan por webhook. */
 function inboundLeads(ctx: TickCtx, id: string): void {
   const g = ctx.d.policy.growth;
@@ -78,7 +106,7 @@ function inboundLeads(ctx: TickCtx, id: string): void {
     ctx.d.sources.push(src);
   }
   if (!src.active) return;
-  const c = fakeCompany(ctx.rng);
+  const c = campaignize(ctx, fakeCompany(ctx.rng));
   if (ctx.d.leads.some((l) => l.metadata.website === `https://${c.domain}`)) return;
   track(ctx.d, "leads", 1, ctx.now);
   ctx.d.leads.push({
@@ -179,9 +207,11 @@ const prospector: Behavior = async (ctx, id) => {
       if (dom && domains.has(dom)) continue; // duplicado
       if (dom) domains.add(dom);
       track(ctx.d, "leads", 1, ctx.now);
-  ctx.d.leads.push({
-        id: uid("lead"), company: raw.company, contact: raw.contact ?? "", email: raw.email ?? null, phone: raw.phone ?? null,
-        sector: raw.sector, city: raw.city, employees: raw.employees ?? 0, channel: "email", stage: "sourced", score: 0,
+      // Demostración con campaña: empresas del sector de la fuente y de los municipios de la campaña
+      const c = campaignize(ctx, { company: raw.company, sector: raw.sector, city: raw.city }, source.id);
+      ctx.d.leads.push({
+        id: uid("lead"), company: c.company, contact: raw.contact ?? "", email: raw.email ?? null, phone: raw.phone ?? null,
+        sector: c.sector, city: c.city, employees: raw.employees ?? 0, channel: "email", stage: "sourced", score: 0,
         source: source.id, variantId: null, touches: 0, lastTouchTick: null, lastTouchAt: null, lockedBy: null, lockUntilTick: null,
         history: [{ at: ctx.now, agentId: id, action: "captado", detail: source.name }],
         metadata: { website: raw.website ?? null }, createdAt: ctx.now, updatedAt: ctx.now,
@@ -247,7 +277,9 @@ const archivist: Behavior = async (ctx, id) => {
       countFunnel(ctx.d, lead, "contacted");
       lead.metadata.positive = true;
       lead.metadata.replied = true;
-      lead.metadata.readyToBook = true;
+      // Modo «llamas tú»: quien pide la auditoría ya es un interesado listo
+      if (ctx.d.policy.handoff?.enabled) { lead.metadata.readyForHandoff = true; lead.metadata.intentReason = "Pidió la auditoría gratuita por el formulario"; }
+      else lead.metadata.readyToBook = true;
       lead.metadata.repliedTick = ctx.tick;
       lead.metadata.repliedAt = ctx.now;
       moveLead(ctx, lead, "replied", id, "solicitó la auditoría gratuita");
@@ -280,7 +312,10 @@ async function draftVariant(ctx: TickCtx, id: string, label: string, avoidAngle?
   const a = agent(ctx, id);
   const r = await ctx.connectors.llm.complete({
     system: `${a.systemPrompt}\nReglas propias: ${a.baseRules.join("; ")}\n\n${contextFor(ctx.d, id)}`,
-    prompt: `Escribe una variante (${label}) de primer email B2B para pymes españolas.${avoidAngle ? ` Usa un ángulo distinto de "${avoidAngle}".` : ""}`,
+    prompt: ctx.d.campaign
+      ? `Escribe una variante (${label}) del ASUNTO del primer email de la campaña «${ctx.d.campaign.name}» (${ctx.d.campaign.offer.name}: ${ctx.d.campaign.offer.promise}). ` +
+        `El asunto debe ser corto, personal y puede usar {{empresa}} o {{ciudad}}; el cuerpo ya está escrito.${avoidAngle ? ` Usa un ángulo distinto de "${avoidAngle}".` : ""}`
+      : `Escribe una variante (${label}) de primer email B2B para pymes españolas.${avoidAngle ? ` Usa un ángulo distinto de "${avoidAngle}".` : ""}`,
     schema: VariantDraft, schemaName: "VariantDraft", effort: "low", maxTokens: 1500,
   });
   charge(ctx, id, r);
@@ -342,8 +377,12 @@ const sequencer: Behavior = async (ctx, id) => {
   if (!variants.length) { agent(ctx, id).currentTask = "Esperando variantes del Copywriter"; return; }
   const firsts = queue(ctx, id, (l) => l.stage === "qualified" && l.channel === "email" && !!l.email, budget);
   budget -= firsts.length;
-  const followups = budget > 0 ? queue(ctx, id, (l) => l.stage === "contacted" && l.touches < 3 && !l.metadata.simReplyAt && !l.metadata.reactivated
-    && l.lastTouchTick !== null && waited(ctx, { tick: l.lastTouchTick, at: l.lastTouchAt }, 8, p.timing.followupAfterHours), budget) : [];
+  const steps = ctx.d.campaign?.steps;
+  const maxTouches = steps ? Math.min(3, steps.length) : 3;
+  // Espera entre pasos: la de la secuencia de la campaña (días) o la de la política
+  const waitHours = (l: Lead) => (steps?.[l.touches] ? steps[l.touches]!.waitDays * 24 : p.timing.followupAfterHours);
+  const followups = budget > 0 ? queue(ctx, id, (l) => l.stage === "contacted" && l.touches < maxTouches && !l.metadata.simReplyAt && !l.metadata.reactivated
+    && l.lastTouchTick !== null && waited(ctx, { tick: l.lastTouchTick, at: l.lastTouchAt }, 8, waitHours(l)), budget) : [];
 
   for (const lead of [...firsts, ...followups]) {
     try {
@@ -353,9 +392,12 @@ const sequencer: Behavior = async (ctx, id) => {
       const original = lead.variantId ? findVariant(ctx, lead.variantId) : undefined;
       const variant = isFollow && original ? original : variants.reduce((a, b) => (a.sent <= b.sent ? a : b));
       const source = ctx.d.sources.find((s) => s.id === lead.source);
+      const camp = ctx.d.campaign;
+      // Con campaña: el asunto del primer email es el de la variante A/B y el cuerpo, el del paso de la secuencia
+      const msg = camp ? campaignEmail(camp, lead.touches, lead, isFollow ? undefined : variant.subject)
+        : { subject: isFollow ? `Re: ${variant.subject}` : variant.subject, body: render(BODY, lead) };
       const r = await ctx.connectors.email.send({
-        leadId: lead.id, to: lead.email!, variantId: variant.id,
-        subject: isFollow ? `Re: ${variant.subject}` : variant.subject, body: render(BODY, lead),
+        leadId: lead.id, to: lead.email!, variantId: variant.id, subject: msg.subject, body: msg.body,
       }, { rng: ctx.rng, variantReplyRate: variant.simTrueReplyRate * (isFollow ? 0.5 : 1) * (lead.source === "referidos" ? 3 : 1)
           * (1 + Math.min(0.3, socialProof(ctx, lead.sector).sector * 0.05)), sourceQuality: source?.quality ?? 0.9,
         sectorAffinity: affinity(lead.sector) });
@@ -448,7 +490,8 @@ export function processReplies(ctx: TickCtx): void {
   }
 }
 
-export function registerReply(ctx: TickCtx, lead: Lead, positive: boolean): void {
+export function registerReply(ctx: TickCtx, lead: Lead, positive: boolean, text?: string): void {
+  if (text) lead.metadata.replyText = text.slice(0, 5000);
   const exp = ctx.d.experiments.find((e) => e.variants.some((v) => v.id === lead.variantId));
   const v = exp?.variants.find((x) => x.id === lead.variantId);
   if (v) v.replies++;
@@ -457,6 +500,12 @@ export function registerReply(ctx: TickCtx, lead: Lead, positive: boolean): void
   if (positive) { lead.metadata.repliedTick = ctx.tick; lead.metadata.repliedAt = ctx.now; }
   emit(ctx, { agentId: "sequencer", type: "reply", message: `Respuesta de ${lead.company} (${positive ? "interesado" : "no interesado"})`,
     payload: { leadId: lead.id, variantId: lead.variantId, positive } });
+  // Modo «llamas tú»: toda respuesta pasa por el Analista de interés, que decide el siguiente paso
+  if (ctx.d.policy.handoff?.enabled) {
+    lead.metadata.needsIntent = true;
+    moveLead(ctx, lead, "replied", "sequencer", "respuesta recibida: la analiza el Analista de interés");
+    return;
+  }
   moveLead(ctx, lead, positive ? "replied" : "lost", "sequencer", positive ? "respuesta positiva" : "respuesta negativa");
 }
 
@@ -875,12 +924,14 @@ export const BEHAVIORS: Record<AgentKind, Behavior> = {
   prospector, enricher, verifier, archivist,
   copywriter, sequencer, messenger, deliverability, ab_tester: abTester,
   caller, objection_handler: objectionHandler, scheduler, closer,
+  hook_researcher: hookResearcher, intent_analyst: intentAnalyst, handoff: handoffAgent,
 };
 
 /** Orden de ejecución dentro del tick (de arriba abajo del embudo, de abajo arriba para vaciar colas). */
 export const RUN_ORDER: AgentKind[] = [
+  "handoff", "intent_analyst",
   "closer", "scheduler", "objection_handler", "caller", "messenger",
-  "ab_tester", "deliverability", "sequencer", "copywriter",
+  "ab_tester", "deliverability", "hook_researcher", "sequencer", "copywriter",
   "archivist", "verifier", "enricher", "prospector",
   "researcher", "strategist", "analyst", "director",
 ];

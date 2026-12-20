@@ -13,6 +13,7 @@ Probadas con **n8n 2.48** real (Docker) de extremo a extremo: `cd office && npm 
 |---|---|---|---|
 | `leads-google-places.json` | Fuentes de leads | Google Places API (New) | `/webhook/atlas-leads` |
 | `leads-apify.json` | Fuentes de leads (alternativa) | Cualquier actor de Apify | `/webhook/atlas-leads-apify` |
+| `leads-asturias.json` | Fuentes de leads (campaña Asturias: 30 municipios × 12 sectores, sin repetir) | Google Places API (New) | `/webhook/atlas-leads-asturias` |
 | `enrich-hunter.json` | Enriquecimiento | Hunter.io | `/webhook/atlas-enrich` |
 | `email-resend.json` | Email | Resend | `/webhook/atlas-email` |
 | `calendar-calcom.json` | Calendario | Cal.com (API v2) | `/webhook/atlas-calendar` |
@@ -41,7 +42,8 @@ Los resultados que llegan después (rebotes, respuestas, llamadas) vuelven a la 
   `email.complained`. Los rebotes descalifican el lead y las quejas lo dan de baja.
 - **Respuestas de los leads**: cualquier flujo que lea tu buzón (nodo *Gmail Trigger* o *Email Trigger
   (IMAP)*) y haga `POST {from, subject, text}` a `atlas-events`. Si la respuesta pide la baja
-  («baja», «no me escribáis»…), se da de baja; si no, cuenta como respuesta.
+  («baja», «no me escribáis»…), se da de baja; si no, cuenta como respuesta. Con la campaña de
+  Asturias, el **texto** de la respuesta lo lee el Analista de interés ([guía](../../docs/CAMPANA-ASTURIAS.md)).
 - **Vapi**: en tu asistente, pon como *Server URL* la de `atlas-voice-result` y define en
   *Analysis → Structured data* un campo `outcome` con uno de: `interested`, `not_interested`,
   `objection`, `do_not_call` (y `objection` con el texto si aplica). Sin él, se deduce del motivo de fin.

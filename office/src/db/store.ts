@@ -51,7 +51,8 @@ export function migrate(raw: Partial<OfficeData>, now = new Date().toISOString()
   d.policy = { ...base.policy, ...(raw.policy ?? {}), thresholds: { ...base.policy.thresholds, ...(raw.policy?.thresholds ?? {}) },
     timing: { ...base.policy.timing, ...(raw.policy?.timing ?? {}) },
     economics: { ...base.policy.economics, ...(raw.policy?.economics ?? {}) },
-    growth: { ...base.policy.growth, ...(raw.policy?.growth ?? {}) } };
+    growth: { ...base.policy.growth, ...(raw.policy?.growth ?? {}) },
+    handoff: { ...base.policy.handoff, ...(raw.policy?.handoff ?? {}) } };
   d.counters = { ...base.counters, ...(raw.counters ?? {}) };
   d.counters.cooldowns ??= {};
   d.counters.archived ??= {};

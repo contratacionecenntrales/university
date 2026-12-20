@@ -77,3 +77,28 @@ export async function runReportEmails(p: Platform, registry: { usageOf(id: strin
 }
 
 export interface ReportForEmail { id: string; week: number; text: string; newClients: number; cash: number; mrr: number; meetings: number; costPerMeetingEur: number | null }
+
+/**
+ * Aviso inmediato (cada 5 minutos) por cada interesado listo nuevo: email a los propietarios con la ficha de visita.
+ * Se envía una sola vez por interesado y funciona también en espacios de demostración solo si se pide (no por defecto).
+ */
+export async function runHandoffEmails(p: Platform, registry: { pendingHandoffs(id: string): Promise<HandoffMail[]>; markHandoffNotified(id: string, leadIds: string[]): Promise<void> }, origin?: string): Promise<number> {
+  try { origin ??= emailOrigin(); } catch (e) { console.error("[email]", (e as Error).message); return 0; }
+  const list = await p.store.read((d) => d.workspaces.filter((w) => w.kind === "live" && !w.suspended));
+  let sent = 0;
+  for (const w of list) {
+    const pending = await registry.pendingHandoffs(w.id);
+    if (!pending.length) continue;
+    const to = await p.billingContacts(w.id);
+    for (const h of pending) {
+      for (const t of to) if (await sendMail(templates.handoffReady(t, w.name, h, `${origin}/app?interesados=${encodeURIComponent(h.leadId)}`))) sent += 1;
+    }
+    await registry.markHandoffNotified(w.id, pending.map((h) => h.leadId));
+  }
+  return sent;
+}
+
+export interface HandoffMail {
+  leadId: string; company: string; sector: string; city: string; contact: string; phone: string | null; email: string | null; replyText: string | null;
+  brief: { summary: string; whyNow: string; proposal: string; callScript: string[]; likelyObjections: { q: string; a: string }[]; bestTime: string | null };
+}

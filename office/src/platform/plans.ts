@@ -22,7 +22,7 @@ export const PLANS: Record<PlanId, Plan> = {
   starter: {
     id: "starter", name: "Starter", priceEur: 149, tagline: "Para empezar a captar con IA",
     seats: 3, maxDailySends: 100, aiIncluded: true, aiBudgetUsdMonth: 25, channels: { whatsapp: false, voice: false, metaAds: false },
-    highlights: ["17 agentes de IA y Jarvis", "Email y fuentes de leads", "Hasta 100 envíos/día", "IA incluida (hasta 25 $/mes)", "3 usuarios"],
+    highlights: ["20 agentes de IA y Jarvis", "Email y fuentes de leads", "Hasta 100 envíos/día", "IA incluida (hasta 25 $/mes)", "3 usuarios"],
   },
   growth: {
     id: "growth", name: "Growth", priceEur: 399, tagline: "El equipo comercial completo",

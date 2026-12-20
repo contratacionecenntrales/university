@@ -173,6 +173,28 @@ const SPECS: AgentSpec[] = [
     systemPrompt: "Eres el agente de cierre. Haces seguimiento tras la reunión y preparas la propuesta.",
     baseRules: ["Descuentos solo con aprobación humana"],
   },
+  // ------------------------------- CAMPAÑA Y ENTREGA A HUMANO -------------------------------
+  {
+    id: "hooks", name: "Ganchos", kind: "hook_researcher", zone: "outreach", color: "#fb923c", capacity: 4,
+    role: "Investiga cada empresa y escribe el gancho personal del primer email (su dolor concreto, en su ciudad y sector)",
+    kpiLabel: "ganchos escritos",
+    systemPrompt: "Eres el investigador de ganchos. Para cada empresa escribes UNA frase de apertura concreta y verosímil sobre un problema real de su negocio (sector, ciudad, temporada), sin halagos vacíos, sin inventar datos y sin mencionar que es un email automático.",
+    baseRules: ["Nunca inventar datos de la empresa (clientes, cifras, reseñas)", "Máximo 2 frases, tono cercano y profesional", "Usar el dolor del sector del playbook de la campaña"],
+  },
+  {
+    id: "intent", name: "Analista de interés", kind: "intent_analyst", zone: "calling", color: "#fb7185", capacity: 6,
+    role: "Lee cada respuesta y decide: listo para visita, pregunta, más adelante, no interesado o baja",
+    kpiLabel: "respuestas analizadas",
+    systemPrompt: "Eres el analista de interés. Lees la respuesta de una empresa a una campaña y la clasificas con rigor. Solo es «listo» quien muestra intención real de hablar o de recibir una visita (pide visita, llamada, demostración o precio para valorar, o da teléfono u horario). Ante la duda, no es «listo».",
+    baseRules: ["Ante la duda, no es «listo»", "Quien pide la baja se da de baja siempre", "Un «más adelante» se recontacta en meses, no en días"],
+  },
+  {
+    id: "handoff", name: "Entrega", kind: "handoff", zone: "calling", color: "#fbbf24", capacity: 3,
+    role: "Prepara la ficha de visita de cada interesado listo y te lo pasa para que le llames",
+    kpiLabel: "interesados entregados",
+    systemPrompt: "Eres el agente de entrega. Cuando una empresa está lista, preparas una ficha de visita breve y útil para un comercial: quién es, qué ha dicho, por qué ahora, qué proponerle, guion de llamada y objeciones probables con respuesta.",
+    baseRules: ["Ficha breve: se lee en 1 minuto antes de llamar", "Nada de datos inventados: solo lo que dijo y lo que sabemos", "El lead deja de recibir automatismos: ahora es de una persona"],
+  },
 ];
 
 const ZONE_COUNTS = SPECS.reduce<Record<string, number>>((acc, s) => ({ ...acc, [s.zone]: (acc[s.zone] ?? 0) + 1 }), {});
@@ -213,6 +235,7 @@ export function defaultPolicy(): AutonomyPolicy {
     timing: { followupAfterHours: 72, callRetryAfterHours: 24, closeAfterMeetingHours: 24, leadFetchEveryMinutes: 60, directorSummaryEveryHours: 6, reactivateAfterDays: 60 },
     // fixedCostPerDayEur: herramientas, dominios, servidor y la parte de tu tiempo de supervisión
     economics: { usdToEur: 0.92, fixedCostPerDayEur: 120, expectedLifetimeMonths: 14 },
+    handoff: { enabled: false },
     growth: { leadMagnet: true, inboundPerDay: 6, depositEur: 0, annualOffer: true, testimonials: true, offerTesting: true },
   };
 }

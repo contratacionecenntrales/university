@@ -44,8 +44,8 @@ afterAll(async () => {
 });
 
 describe("Oficina virtual en el navegador", () => {
-  it("muestra 17 agentes, el Shared Brain y el Lead Vault", async () => {
-    expect(await page.locator("[data-agent]").count()).toBe(17);
+  it("muestra 20 agentes, el Shared Brain y el Lead Vault", async () => {
+    expect(await page.locator("[data-agent]").count()).toBe(20);
     expect(await page.getByRole("button", { name: "Abrir Shared Brain" }).count()).toBe(1);
     expect(await page.getByRole("button", { name: "Abrir Lead Vault" }).count()).toBe(1);
     await waitTick(0);
@@ -263,6 +263,27 @@ describe("Oficina virtual en el navegador", () => {
     await input.fill("¿qué fuente rinde más?");
     await input.press("Enter");
     await expect.poll(() => page.getByText(/lo que más rinde por cada contacto|Aún no hay datos suficientes por fuente/).last().isVisible(), { timeout: 10_000 }).toBe(true);
+  });
+
+  it("🔥 Interesados: campaña de Asturias, ficha de visita y marcar como llamado", async () => {
+    expect((await s.api("/api/workspace/campaign", { method: "POST", json: { preset: "asturias-oficinas-virtuales", signature: "Marta · Asturias IA · 600 000 000" } })).status).toBe(200);
+    await s.api("/api/engine", { method: "POST", json: { action: "tick", ticks: 400 } });
+    const ready = (await state()).handoff.filter((h) => h.status === "ready");
+    expect(ready.length).toBeGreaterThan(0);
+    await page.getByRole("button", { name: /🔥 Interesados \(\d+\)/ }).click();
+    const modal = page.getByRole("dialog").filter({ hasText: "Interesados listos para llamar" });
+    await expect.poll(() => modal.isVisible()).toBe(true);
+    const card = modal.locator("[data-handoff]").first();
+    const id = await card.getAttribute("data-handoff");
+    const item = (await state()).handoff.find((h) => h.leadId === id)!;
+    await card.getByRole("button", { name: new RegExp(item.company) }).click();
+    await expect.poll(() => card.getByText("Guion de llamada").isVisible()).toBe(true);
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/interesados.png` });
+    await card.getByRole("textbox", { name: `Nota sobre ${item.company}` }).fill("Le llamo el lunes a primera hora");
+    await card.getByRole("button", { name: "Llamado", exact: true }).click();
+    await expect.poll(async () => (await state()).handoff.find((h) => h.leadId === id)?.status).toBe("called");
+    expect((await state()).handoff.find((h) => h.leadId === id)!.notes.at(-1)?.text).toBe("Le llamo el lunes a primera hora");
+    await page.keyboard.press("Escape");
   });
 
   it("ningún error en consola durante toda la sesión", () => {

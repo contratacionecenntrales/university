@@ -1,0 +1,114 @@
+"use client";
+
+import { useState } from "react";
+
+import type { HandoffItem, HandoffStatus } from "@/domain/types";
+import { api, type LiveSnapshot } from "@/hooks/useOffice";
+
+import { Button, Chip, inputCls, Modal, timeAgo } from "./ui";
+
+const LABEL: Record<HandoffStatus, string> = { ready: "Por llamar", called: "Llamado", visit: "Visita agendada", won: "Ganado", later: "Más adelante", lost: "Descartado" };
+const TONE: Record<HandoffStatus, string> = {
+  ready: "border-needs/60 text-needs", called: "border-accent/60 text-accent", visit: "border-learning/60 text-learning",
+  won: "border-working/60 text-working", later: "border-line text-muted", lost: "border-line text-muted",
+};
+
+/** Bandeja de interesados listos: la persona llama, visita y cierra; los agentes ya no les escriben. */
+export function HandoffModal({ open, onClose, snap, focus }: { open: boolean; onClose: () => void; snap: LiveSnapshot; focus?: string | null }) {
+  const [filter, setFilter] = useState<"open" | "all">("open");
+  const items = snap.handoff.filter((h) => filter === "all" || h.status === "ready" || h.status === "called" || h.status === "visit");
+  const pending = snap.handoff.filter((h) => h.status === "ready").length;
+  return (
+    <Modal open={open} onClose={onClose} title={`🔥 Interesados listos para llamar${pending ? ` · ${pending} por llamar` : ""}`} wide>
+      {!snap.campaign && !snap.handoff.length ? (
+        <div className="space-y-2 text-sm">
+          <p>Aún no hay campaña activa. En <b>Ajustes → Empresa → Campaña</b> aplica «Oficinas virtuales con IA · Asturias»: los agentes buscarán empresas, les escribirán y solo te pasarán aquí a quien de verdad quiera hablar contigo.</p>
+          <a className="font-semibold text-accent underline" href="/app/settings?tab=company">Ir a la campaña</a>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {snap.campaign && <Chip className="text-muted">{snap.campaign.name}</Chip>}
+            <span className="text-muted">{snap.handoff.length} entregados · {snap.handoff.filter((h) => h.status === "visit").length} visitas · {snap.handoff.filter((h) => h.status === "won").length} ganados</span>
+            <span className="ml-auto flex gap-1">
+              <Button variant={filter === "open" ? "primary" : "default"} onClick={() => setFilter("open")}>Abiertos</Button>
+              <Button variant={filter === "all" ? "primary" : "default"} onClick={() => setFilter("all")}>Todos</Button>
+            </span>
+          </div>
+          {!items.length && <p className="text-sm text-muted">No hay interesados en esta vista. Te avisaremos (aquí, en Jarvis y por email) en cuanto entre el siguiente.</p>}
+          <ul className="space-y-3" data-testid="handoff-list">
+            {items.map((h) => <HandoffCard key={h.leadId} h={h} initiallyOpen={focus === h.leadId || items.length === 1} />)}
+          </ul>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function HandoffCard({ h, initiallyOpen }: { h: HandoffItem; initiallyOpen: boolean }) {
+  const [open, setOpen] = useState(initiallyOpen);
+  const [note, setNote] = useState("");
+  const [visitAt, setVisitAt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const act = async (patch: { status?: HandoffStatus; note?: string; visitAt?: string | null }) => {
+    setBusy(true); setErr(null);
+    try { await api(`/api/handoff/${encodeURIComponent(h.leadId)}`, "PATCH", patch); setNote(""); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  const b = h.brief;
+  return (
+    <li className="rounded-2xl border border-line bg-panel-2 p-4" data-handoff={h.leadId}>
+      <button className="flex w-full flex-wrap items-center gap-2 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${TONE[h.status]}`}>{LABEL[h.status]}</span>
+        <b className="text-base">{h.company}</b>
+        <span className="text-sm text-muted">{h.sector} · {h.city}</span>
+        <span className="ml-auto text-xs text-muted">{timeAgo(h.readyAt)}</span>
+      </button>
+      <p className="mt-2 text-sm">{b.summary}</p>
+      <div className="mt-2 flex flex-wrap gap-3 text-sm">
+        {h.phone ? <a className="font-semibold text-accent underline" href={`tel:${h.phone.replace(/\s/g, "")}`}>📞 {h.phone}</a> : <span className="text-muted">Sin teléfono: contesta a su email</span>}
+        {h.email && <a className="text-accent underline" href={`mailto:${h.email}`}>✉ {h.email}</a>}
+        {h.contact && <span>👤 {h.contact}</span>}
+        {b.bestTime && <span>🕒 {b.bestTime}</span>}
+        {h.visitAt && <span>📅 Visita: {new Date(h.visitAt).toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" })}</span>}
+      </div>
+      {open && (
+        <div className="mt-3 space-y-3 text-sm">
+          {h.replyText && <blockquote className="rounded-lg border-l-4 border-accent bg-panel p-3 italic">«{h.replyText.slice(0, 1200)}»</blockquote>}
+          <dl className="grid gap-2 sm:grid-cols-2">
+            <div><dt className="text-xs font-semibold uppercase text-muted">Por qué ahora</dt><dd>{b.whyNow}</dd></div>
+            <div><dt className="text-xs font-semibold uppercase text-muted">Qué proponerle</dt><dd>{b.proposal}</dd></div>
+            {b.hook && <div className="sm:col-span-2"><dt className="text-xs font-semibold uppercase text-muted">Gancho que funcionó</dt><dd>{b.hook}</dd></div>}
+          </dl>
+          <div>
+            <p className="text-xs font-semibold uppercase text-muted">Guion de llamada</p>
+            <ol className="mt-1 list-decimal space-y-1 pl-5">{b.callScript.map((s) => <li key={s}>{s}</li>)}</ol>
+          </div>
+          {b.likelyObjections.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold uppercase text-muted">Objeciones probables</p>
+              <ul className="mt-1 space-y-1">{b.likelyObjections.map((o) => <li key={o.q}><b>«{o.q}»</b> → {o.a}</li>)}</ul>
+            </div>
+          )}
+          {h.notes.length > 0 && (
+            <ul className="space-y-1 rounded-lg border border-line bg-panel p-2 text-xs">{h.notes.map((n) => <li key={n.at}><span className="text-muted">{timeAgo(n.at)} · {n.by}:</span> {n.text}</li>)}</ul>
+          )}
+          <div className="space-y-2 rounded-xl border border-line bg-panel p-3">
+            <textarea aria-label={`Nota sobre ${h.company}`} className={`${inputCls} h-16`} placeholder="Nota (qué te dijo, próximos pasos…)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button disabled={busy} onClick={() => void act({ status: "called", note })}>Llamado</Button>
+              <input aria-label="Fecha de la visita" type="datetime-local" className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-sm" value={visitAt} onChange={(e) => setVisitAt(e.target.value)} />
+              <Button variant="primary" disabled={busy || !visitAt} onClick={() => void act({ status: "visit", visitAt: new Date(visitAt).toISOString(), note })}>Visita agendada</Button>
+              <Button disabled={busy} onClick={() => void act({ status: "won", note })}>Ganado</Button>
+              <Button disabled={busy} onClick={() => void act({ status: "later", note })} title="Vuelve a la nutrición: se le escribirá más adelante">Más adelante</Button>
+              <Button variant="danger" disabled={busy} onClick={() => void act({ status: "lost", note })}>Descartar</Button>
+              {note && <Button disabled={busy} onClick={() => void act({ note })}>Guardar nota</Button>}
+            </div>
+            {err && <p className="text-xs text-paused" role="alert">{err}</p>}
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
