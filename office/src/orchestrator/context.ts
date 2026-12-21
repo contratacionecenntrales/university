@@ -1,6 +1,7 @@
 import type { Connectors } from "@/connectors/types";
 import type { Agent, AgentEvent, Decision, DecisionOption, FunnelStep, Lead, OfficeData, Risk } from "@/domain/types";
 import { type Rng, uid } from "@/lib/sim";
+import { emptyModel, isReady, train } from "@/lib/learner";
 
 import { track, usage as monthlyUsage } from "./usage";
 
@@ -113,10 +114,24 @@ export function moveLead(ctx: TickCtx, lead: Lead, stage: Lead["stage"], agentId
   if (FUNNEL_STEPS.has(stage)) countFunnel(ctx.d, lead, stage as FunnelStep);
   lead.stage = stage;
   lead.updatedAt = ctx.now;
+  if ((stage === "lost" || stage === "unsubscribed") && lead.touches > 0) learnOutcome(ctx, lead, 0);
   lead.history.push({ at: ctx.now, agentId, action: `${from} → ${stage}`, detail });
   if (lead.history.length > 40) lead.history.splice(0, lead.history.length - 40);
   emit(ctx, { agentId, type: "lead_moved", message: `${lead.company}: ${from} → ${stage}${detail ? ` (${detail})` : ""}`,
     payload: { leadId: lead.id, from, to: stage } });
+}
+
+/** Entrena la puntuación que aprende con el resultado de un lead contactado (una sola vez por lead). */
+export function learnOutcome(ctx: TickCtx, lead: Lead, label: 0 | 1): void {
+  if (lead.metadata.learned || lead.metadata.inbound) return;
+  lead.metadata.learned = true;
+  ctx.d.learning ??= emptyModel();
+  const before = isReady(ctx.d.learning);
+  train(ctx.d.learning, lead, label, ctx.now);
+  if (!before && isReady(ctx.d.learning)) {
+    emit(ctx, { agentId: "archivist", type: "learning",
+      message: `La puntuación ya aprende de ${ctx.d.learning.n} resultados reales (${ctx.d.learning.positives} con interés)` });
+  }
 }
 
 export function suppress(ctx: TickCtx, value: string | null): void {

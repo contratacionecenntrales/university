@@ -35,7 +35,7 @@ export function Settings({ me, initialTab }: { me: Me; initialTab?: string }) {
         ))}
       </div>
       <div className="mt-6">
-        {tab === "company" && <><CampaignCard me={me} /><CompanyTab me={me} /></>}
+        {tab === "company" && <><CampaignCard me={me} /><ComplianceCard /><CompanyTab me={me} /></>}
         {tab === "connections" && <ConnectionsTab me={me} />}
         {tab === "team" && <TeamTab me={me} />}
         {tab === "billing" && <BillingTab me={me} />}
@@ -64,42 +64,112 @@ function Notice({ msg }: { msg: { ok: boolean; text: string } | null }) {
 
 interface CampaignInfo { id: string; name: string; region: string; sectors: string[]; municipalities: number; steps: number;
   offer: { name: string; promise: string; cta: string }; signature: string; readyCriteria: string[] }
+interface CampaignCatalog { presets: CampaignInfo[]; regions: { key: string; label: string; municipalities: number }[]; sectors: { key: string; label: string }[] }
 
 function CampaignCard({ me }: { me: Me }) {
   const w = me.current!;
-  const [list, setList] = useState<CampaignInfo[]>([]);
+  const [cat, setCat] = useState<CampaignCatalog | null>(null);
   const [active, setActive] = useState<{ id: string; name: string } | null>(null);
+  const [regions, setRegions] = useState<string[]>([]);
+  const [sectors, setSectors] = useState<string[]>([]);
   const [signature, setSignature] = useState("");
   const [cap, setCap] = useState(Math.min(40, w.kind === "live" ? w.planInfo.maxDailySends : 40));
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    void fetch("/api/workspace/campaign", { cache: "no-store" }).then((r) => r.json()).then((l: CampaignInfo[]) => { if (Array.isArray(l)) { setList(l); setSignature((x) => x || l[0]?.signature || ""); } });
+    void fetch("/api/workspace/campaign", { cache: "no-store" }).then((r) => r.json()).then((c: CampaignCatalog) => {
+      if (!Array.isArray(c?.presets)) return;
+      setCat(c); setSignature((x) => x || c.presets[0]?.signature || "");
+      setSectors(c.sectors.map((s) => s.key));
+    });
     void fetch("/api/state", { cache: "no-store" }).then((r) => r.json()).then((st: { campaign?: { id: string; name: string } | null }) => setActive(st.campaign ?? null));
   }, []);
-  const c = list[0];
-  if (!c) return null;
+  if (!cat) return null;
+  const base = cat.presets.find((p) => p.id === "espana") ?? cat.presets[0]!;
+  const toggle = (list: string[], set: (x: string[]) => void, k: string) => set(list.includes(k) ? list.filter((x) => x !== k) : [...list, k]);
+  const munis = regions.length ? cat.regions.filter((r) => regions.includes(r.key)).reduce((n, r) => n + r.municipalities, 0) : cat.regions.reduce((n, r) => n + r.municipalities, 0);
+  const where = !regions.length ? "toda España" : regions.length <= 3 ? cat.regions.filter((r) => regions.includes(r.key)).map((r) => r.label).join(", ") : `${regions.length} comunidades`;
   const apply = async () => {
     setBusy(true); setMsg(null);
     try {
-      await postJson("/api/workspace/campaign", "POST", { preset: c.id, signature, dailySendCap: cap });
-      setActive({ id: c.id, name: c.name });
-      setMsg({ ok: true, text: "Campaña aplicada. Los agentes empiezan a buscar empresas y a escribirles; solo te pasarán los interesados reales (botón 🔥 Interesados en la oficina)." });
+      const r = await postJson<{ campaign: { id: string; name: string } }>("/api/workspace/campaign", "POST", { preset: "espana", regions, sectors, signature, dailySendCap: cap });
+      setActive(r.campaign);
+      setMsg({ ok: true, text: `Campaña aplicada en ${where}. Los agentes empiezan a buscar empresas y a escribirles; solo te pasarán los interesados reales (botón 🔥 Interesados en la oficina).` });
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
   };
+  const chip = (on: boolean) => `rounded-full border px-2.5 py-1 text-xs ${on ? "border-accent bg-accent/15 text-fg" : "border-line text-muted hover:text-fg"}`;
   return (
-    <Card title={`Campaña: ${c.name}`} desc={`${c.sectors.length} sectores en ${c.municipalities} municipios de ${c.region} · secuencia de ${c.steps} emails · tú solo recibes a los interesados listos para llamar y visitar.`}>
+    <Card title="Campaña: oficinas virtuales con IA" desc={`Elige dónde y a qué sectores. Secuencia de ${base.steps} emails; tú solo recibes a los interesados listos para llamar y visitar.`}>
       <div className="space-y-3 text-sm" data-testid="campaign-card">
-        {active && <p className="rounded-lg border border-working/40 bg-working/10 p-2 text-working">● Activa: {active.name}. Puedes volver a aplicarla para cambiar la firma o el volumen.</p>}
-        <p><b>Oferta:</b> {c.offer.name}. {c.offer.promise}</p>
-        <p className="text-muted"><b className="text-fg">Sectores:</b> {c.sectors.join(", ")}.</p>
-        <p className="text-muted"><b className="text-fg">Te paso un lead cuando:</b> {c.readyCriteria.join(" · ")}.</p>
+        {active && <p className="rounded-lg border border-working/40 bg-working/10 p-2 text-working">● Activa: {active.name}. Puedes volver a aplicarla para cambiar zonas, sectores, firma o volumen.</p>}
+        <p><b>Oferta:</b> {base.offer.name}. {base.offer.promise}</p>
+        <fieldset className="space-y-1.5"><legend className="mb-1">Dónde: <b>{where}</b> · {munis} municipios {regions.length > 0 && <button className="ml-2 text-xs text-accent underline" onClick={() => setRegions([])}>toda España</button>}</legend>
+          <div className="flex flex-wrap gap-1.5">{cat.regions.map((r) => (
+            <button key={r.key} type="button" aria-pressed={regions.includes(r.key)} className={chip(regions.includes(r.key))} onClick={() => toggle(regions, setRegions, r.key)}>{r.label}</button>
+          ))}</div>
+        </fieldset>
+        <fieldset className="space-y-1.5"><legend className="mb-1">Sectores: <b>{sectors.length}</b> de {cat.sectors.length}</legend>
+          <div className="flex flex-wrap gap-1.5">{cat.sectors.map((s) => (
+            <button key={s.key} type="button" aria-pressed={sectors.includes(s.key)} className={chip(sectors.includes(s.key))} onClick={() => toggle(sectors, setSectors, s.key)}>{s.label}</button>
+          ))}</div>
+        </fieldset>
+        <p className="text-muted"><b className="text-fg">Te paso un lead cuando:</b> {base.readyCriteria.join(" · ")}.</p>
         <label className="block space-y-1"><span>Tu firma (obligatorio identificarte: nombre, empresa y teléfono)</span>
           <textarea aria-label="Firma de la campaña" className={`${inputCls} h-20 font-mono text-xs`} value={signature} onChange={(e) => setSignature(e.target.value)} /></label>
         <label className="block space-y-1"><span>Emails al día: <b>{cap}</b> (empieza bajo con un dominio nuevo y sube poco a poco)</span>
           <input type="range" min={10} max={w.kind === "live" ? w.planInfo.maxDailySends : 200} step={5} value={cap} onChange={(e) => setCap(Number(e.target.value))} className="w-full" /></label>
-        <Button variant="primary" disabled={busy || signature.includes("[Tu nombre]") || signature.trim().length < 10} onClick={() => void apply()}>{busy ? "Aplicando…" : active ? "Volver a aplicar" : "Aplicar campaña"}</Button>
+        <Button variant="primary" disabled={busy || !sectors.length || signature.includes("[Tu nombre]") || signature.trim().length < 10} onClick={() => void apply()}>{busy ? "Aplicando…" : active ? "Volver a aplicar" : "Aplicar campaña"}</Button>
         {signature.includes("[Tu nombre]") && <p className="text-xs text-needs">Sustituye los marcadores de la firma por tus datos reales.</p>}
+        {!sectors.length && <p className="text-xs text-needs">Elige al menos un sector.</p>}
+        <Notice msg={msg} />
+      </div>
+    </Card>
+  );
+}
+
+interface ComplianceInfo { rules: { country: string; label: string; coldEmail: string; law: string; note: string }[];
+  compliance: { country: string; coldEmailAck: Record<string, { by: string; at: string }> } }
+
+/** Base legal del email en frío por país: en España hace falta autorizarlo expresamente (y se registra quién). */
+function ComplianceCard() {
+  const [info, setInfo] = useState<ComplianceInfo | null>(null);
+  const [phrase, setPhrase] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const load = () => void fetch("/api/workspace/compliance", { cache: "no-store" }).then((r) => r.json()).then((x: ComplianceInfo) => { if (x?.rules) setInfo(x); });
+  useEffect(load, []);
+  if (!info) return null;
+  const c = info.compliance.country;
+  const rule = info.rules.find((r) => r.country === c);
+  const ack = info.compliance.coldEmailAck[c];
+  const set = async (on: boolean) => {
+    setMsg(null);
+    try {
+      await postJson("/api/workspace/compliance", "POST", { country: c, coldEmailAck: on, ...(on ? { confirm: phrase } : {}) });
+      setPhrase(""); load();
+      setMsg({ ok: true, text: on ? "Autorizado. Los agentes escribirán solo a direcciones genéricas de empresa (info@, contacto@…), siempre con tu firma y la baja." : "Desactivado. Solo se escribirá a quien ya tenga relación contigo (respondió, pidió información o es cliente)." });
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
+  };
+  return (
+    <Card title={`Ley aplicable: ${rule?.label ?? c}`} desc="Antes de cada email o llamada, los agentes comprueban la base legal del país del destinatario. Solo se aplica en modo real.">
+      <div className="space-y-3 text-sm" data-testid="compliance-card">
+        {rule && <p><b>{rule.law}.</b> {rule.note}</p>}
+        <ul className="list-disc space-y-1 pl-5 text-muted">
+          <li>Siempre se puede escribir a quien ya tiene relación: respondió, pidió información, vino por la web o es cliente.</li>
+          <li>Las llamadas con voz de IA nunca se hacen en frío: solo a quien ya tiene relación, y siempre avisando de que es una IA.</li>
+          <li>Sin autorización, los leads sin relación se quedan retenidos con el motivo (no se les escribe). Úsalos para anuncios, contenido o visita.</li>
+        </ul>
+        {rule?.coldEmail === "consent" && (ack ? (
+          <div className="space-y-2 rounded-lg border border-needs/40 bg-needs/10 p-3">
+            <p>⚠️ Email en frío autorizado por <b>{ack.by}</b> el {new Date(ack.at).toLocaleDateString("es-ES")}, bajo su responsabilidad. Solo a direcciones genéricas de empresa.</p>
+            <Button onClick={() => void set(false)}>Retirar la autorización</Button>
+          </div>
+        ) : (
+          <div className="space-y-2 rounded-lg border border-line p-3">
+            <p>Si, tras consultarlo con un abogado, decides escribir en frío a empresas, escribe <b>ASUMO LA RESPONSABILIDAD</b>. Queda registrado quién y cuándo lo autorizó.</p>
+            <input aria-label="Frase de confirmación" className={inputCls} value={phrase} onChange={(e) => setPhrase(e.target.value)} placeholder="ASUMO LA RESPONSABILIDAD" />
+            <Button variant="danger" disabled={phrase.trim().toUpperCase() !== "ASUMO LA RESPONSABILIDAD"} onClick={() => void set(true)}>Autorizar email en frío en {rule.label}</Button>
+          </div>
+        ))}
         <Notice msg={msg} />
       </div>
     </Card>

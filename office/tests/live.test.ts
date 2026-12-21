@@ -77,6 +77,14 @@ describe("modo real con webhooks", () => {
     await e.runTicks(6);
     let d = await read(e);
 
+    // España exige consentimiento: sin la autorización expresa del titular, el primer email queda retenido
+    expect(calls.filter((c) => c.path === "/email")).toHaveLength(0);
+    expect(d.leads.filter((l) => l.metadata.legalHold).length).toBe(2);
+    await e.setColdEmailAck("ES", true, "titular@test");
+    expect((await read(e)).leads.some((l) => l.metadata.legalHold)).toBe(false);
+    await e.runTicks(2);
+    d = await read(e);
+
     // Ingesta: solo los 2 leads válidos; y la fuente se consulta una vez (cada 60 min), no en cada tick
     expect(d.leads.map((l) => l.company).sort()).toEqual(["Clínica Dental Webhook", "Fisio Webhook"]);
     expect(calls.filter((c) => c.path === "/leads")).toHaveLength(1);

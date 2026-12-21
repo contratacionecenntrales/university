@@ -1,0 +1,104 @@
+{
+  "name": "labs24k · Fuente de leads (cualquier campaña, Google Maps)",
+  "nodes": [
+    {
+      "id": "c70810a3-720a-5c7a-b49b-b083de76bd94",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "a29d71d3-f4f1-5e3c-91f6-283da6800ae7",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "labs24k-leads-campana",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "f1ac8177-85c1-5dfe-8113-d039b1722f23",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',\n  GOOGLE_API_KEY: 'AIza...',                    // Google Cloud → Places API (New)\n  BASE_URL: 'https://places.googleapis.com',\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  const c = body.campaign;\n  if (!c || !Array.isArray(c.queries) || !c.queries.length || !Array.isArray(c.places) || !c.places.length)\n    return reply(400, { error: 'Falta la campaña: aplica una campaña en la plataforma (Ajustes → Empresa)' });\n  const max = Math.min(20, Math.max(1, Number(body.max) || 10));\n  // Estado persistente por campaña y sector: municipio, búsqueda y página (no se repiten empresas)\n  const state = $getWorkflowStaticData('global');\n  const key = `${String(c.id).slice(0, 200)}|${String(body.source).slice(0, 80)}`;\n  const st = state[key] || (state[key] = { m: 0, q: 0, token: null });\n  const place = c.places[st.m % c.places.length];\n  const query = String(c.queries[st.q % c.queries.length]).replace('{municipio}', place.municipio).replace('{provincia}', place.provincia);\n  const r = await http({\n    method: 'POST', url: `${CONFIG.BASE_URL}/v1/places:searchText`,\n    headers: { 'X-Goog-Api-Key': CONFIG.GOOGLE_API_KEY,\n      'X-Goog-FieldMask': 'places.displayName,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri,nextPageToken' },\n    body: { textQuery: query, languageCode: 'es', regionCode: 'ES', pageSize: max, ...(st.token ? { pageToken: st.token } : {}) },\n  });\n  st.token = r.nextPageToken || null;\n  if (!st.token) { st.q += 1; if (st.q % c.queries.length === 0) st.m += 1; }\n  const leads = (r.places || []).slice(0, max).map((p) => ({\n    company: p.displayName?.text, sector: c.sector, city: place.municipio,\n    phone: p.internationalPhoneNumber || p.nationalPhoneNumber || null, website: p.websiteUri || undefined, email: null,\n  })).filter((l) => l.company);\n  return reply(200, { leads, query });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "b2a4006b-ce88-5460-9e20-18b0346a9da0",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "7ef3b1a7-43f9-540a-8c78-e5a67fe13203",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## labs24k · Fuente de leads (cualquier campaña, Google Maps)\nPara cualquier campaña de la plataforma (p. ej. «Oficinas virtuales con IA · España»): la plataforma envía {source, max, campaign: {id, sector, queries, places}}; el flujo recorre municipios y búsquedas y pasa de página para no repetir empresas. No hay que tocarlo al cambiar de campaña.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "15884c5b7433575b",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

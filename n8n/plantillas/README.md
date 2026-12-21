@@ -13,6 +13,7 @@ Probadas con **n8n 2.48** real (Docker) de extremo a extremo: `cd office && npm 
 |---|---|---|---|
 | `leads-google-places.json` | Fuentes de leads | Google Places API (New) | `/webhook/labs24k-leads` |
 | `leads-apify.json` | Fuentes de leads (alternativa) | Cualquier actor de Apify | `/webhook/labs24k-leads-apify` |
+| `leads-campana.json` | Fuentes de leads (**cualquier campaña**: la plataforma le pasa búsquedas y municipios; no se toca al cambiar de campaña) | Google Places API (New) | `/webhook/labs24k-leads-campana` |
 | `leads-asturias.json` | Fuentes de leads (campaña Asturias: 30 municipios × 12 sectores, sin repetir) | Google Places API (New) | `/webhook/labs24k-leads-asturias` |
 | `enrich-hunter.json` | Enriquecimiento | Hunter.io | `/webhook/labs24k-enrich` |
 | `email-resend.json` | Email | Resend | `/webhook/labs24k-email` |

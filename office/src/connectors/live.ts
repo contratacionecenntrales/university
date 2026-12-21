@@ -6,6 +6,7 @@ import { z } from "zod";
 import { postWebhook } from "@/platform/egress";
 
 import type {
+  LeadSourceCampaign,
   CalendarConnector, CallResult, CrmConnector, EnrichmentConnector, LeadSourceConnector, LlmConnector, LlmRequest,
   MessagingConnector, MetaAdsAnalysis, MetaAdsBrief, MetaAdsCampaignRequest, MetaAdsConnector, MetaAdsCreateResult, MetaAdsPlan, RawLead, VoiceConnector,
 } from "./types";
@@ -76,8 +77,8 @@ async function postJson<T>(url: string, body: unknown, workspaceToken?: string):
 export class WebhookLeadSource implements LeadSourceConnector {
   constructor(private readonly url: string, private readonly token?: string) {}
   status() { return live("leads", "Fuentes de leads", `Webhook ${host(this.url)}`); }
-  async fetch(source: string, max: number) {
-    const r = await postJson<{ leads?: unknown[] }>(this.url, { source, max }, this.token);
+  async fetch(source: string, max: number, campaign?: LeadSourceCampaign) {
+    const r = await postJson<{ leads?: unknown[] }>(this.url, { source, max, ...(campaign ? { campaign } : {}) }, this.token);
     const leads: RawLead[] = [];
     for (const raw of Array.isArray(r.leads) ? r.leads.slice(0, max) : []) {
       const p = RawLeadSchema.safeParse(raw);

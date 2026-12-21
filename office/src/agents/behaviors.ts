@@ -4,13 +4,16 @@
 import { contextFor, findScript, upsertByTitle } from "@/brain/shared-brain";
 import type { AgentKind, Experiment, Lead, Variant } from "@/domain/types";
 import { OFFERS } from "@/domain/offers";
-import { fakeCompany, fakeContact, SECTOR_AFFINITY, slug, uid } from "@/lib/sim";
+import { probBest, thompsonPick } from "@/lib/bandit";
+import { blendScore } from "@/lib/learner";
+import { createRng, fakeCompany, fakeContact, SECTOR_AFFINITY, slug, uid } from "@/lib/sim";
 import { addUpsell, closeDeal, pickOfferVariant, revenuePerOffer } from "@/orchestrator/money";
 import { track } from "@/orchestrator/usage";
 import { sectorOf } from "@/campaigns/asturias";
+import { emailBasis, voiceBasis } from "@/compliance/rules";
 import { campaignEmail, handoffAgent, hookResearcher, intentAnalyst } from "./campaign";
 import {
-  agent, charge, claim, countFunnel, createDecision, did, emit, fail, isSuppressed, moveLead, queue, release, suppress, waited, type TickCtx,
+  agent, charge, claim, countFunnel, createDecision, did, emit, fail, isSuppressed, learnOutcome, moveLead, queue, release, suppress, waited, type TickCtx,
 } from "@/orchestrator/context";
 
 import { ObjectionResponse, VariantDraft } from "./schemas";
@@ -200,7 +203,12 @@ const prospector: Behavior = async (ctx, id) => {
   const source = ctx.rng.pick(sources);
   try {
     ctx.d.counters.lastLeadFetchAt = ctx.now;
-    const r = await ctx.connectors.leadSource.fetch(source.id, cap(ctx, id) * 2);
+    const camp = ctx.d.campaign;
+    const sector = camp ? sectorOf(camp, source.id) : undefined;
+    const r = await ctx.connectors.leadSource.fetch(source.id, cap(ctx, id) * 2, camp && sector ? {
+      id: camp.id, sector: sector.label, queries: sector.queries,
+      places: camp.municipalities.map((m) => ({ municipio: m, provincia: camp.provinceOf?.[m] ?? camp.region })),
+    } : undefined);
     charge(ctx, id, r);
     let created = 0;
     const domains = new Set(ctx.d.leads.map((l) => domainOf(l)).filter(Boolean));
@@ -277,7 +285,10 @@ const archivist: Behavior = async (ctx, id) => {
     if (lead.email) score += 6;
     if (lead.source === "referidos") score += 15; // un referido llega con confianza prestada
     score += ctx.rng.int(-8, 8);
-    lead.score = Math.max(0, Math.min(100, score));
+    // Lo aprendido de los resultados reales se mezcla con el encaje ideal (solo cuando hay muestra)
+    const mix = blendScore(Math.max(0, Math.min(100, score)), ctx.d.learning, lead);
+    lead.score = Math.max(0, Math.min(100, mix.score));
+    if (mix.learned !== null) lead.metadata.learnedScore = mix.learned;
     if (lead.metadata.inbound) {
       // Ya pidió la auditoría: no se le hace outreach en frío, pasa directo a agendar
       lead.score = Math.max(lead.score, 60);
@@ -383,7 +394,8 @@ const sequencer: Behavior = async (ctx, id) => {
   budget -= await reactivate(ctx, id, Math.min(1, budget));
   const variants = activeVariants(ctx);
   if (!variants.length) { agent(ctx, id).currentTask = "Esperando variantes del Copywriter"; return; }
-  const firsts = queue(ctx, id, (l) => l.stage === "qualified" && l.channel === "email" && !!l.email, budget);
+  holdWithoutLegalBasis(ctx, id);
+  const firsts = queue(ctx, id, (l) => l.stage === "qualified" && l.channel === "email" && !!l.email && !l.metadata.legalHold, budget);
   budget -= firsts.length;
   const steps = ctx.d.campaign?.steps;
   const maxTouches = steps ? Math.min(3, steps.length) : 3;
@@ -392,13 +404,20 @@ const sequencer: Behavior = async (ctx, id) => {
   const followups = budget > 0 ? queue(ctx, id, (l) => l.stage === "contacted" && l.touches < maxTouches && !l.metadata.simReplyAt && !l.metadata.reactivated
     && l.lastTouchTick !== null && waited(ctx, { tick: l.lastTouchTick, at: l.lastTouchAt }, 8, waitHours(l)), budget) : [];
 
+  // Secuencia agotada sin respuesta: también es un resultado (negativo) para la puntuación que aprende
+  for (const l of ctx.d.leads) {
+    if (l.stage === "contacted" && l.touches >= maxTouches && !l.metadata.learned && !l.metadata.simReplyAt && l.lastTouchTick !== null
+      && waited(ctx, { tick: l.lastTouchTick, at: l.lastTouchAt }, 8, waitHours(l))) learnOutcome(ctx, l, 0);
+  }
+
   for (const lead of [...firsts, ...followups]) {
     try {
       if (isSuppressed(ctx.d, lead)) { moveLead(ctx, lead, "unsubscribed", id, "en lista de bajas"); continue; }
       const isFollow = lead.touches > 0;
       // Un seguimiento mantiene la variante con la que se abrió la conversación (si no, el A/B se contamina).
       const original = lead.variantId ? findVariant(ctx, lead.variantId) : undefined;
-      const variant = isFollow && original ? original : variants.reduce((a, b) => (a.sent <= b.sent ? a : b));
+      // Bandido (Thompson): cada primer envío va a la variante que gana en una muestra de su tasa de respuesta
+      const variant = isFollow && original ? original : thompsonPick(variants, ctx.rng);
       const source = ctx.d.sources.find((s) => s.id === lead.source);
       const camp = ctx.d.campaign;
       // Con campaña: el asunto del primer email es el de la variante A/B y el cuerpo, el del paso de la secuencia
@@ -453,11 +472,32 @@ const sequencer: Behavior = async (ctx, id) => {
  * no cerraron) reciben UN mensaje con una oferta nueva pasado un tiempo. Nunca a quien dijo que no,
  * pidió la baja o está suprimido. Usa la cuota sobrante del día.
  */
+/**
+ * Modo real: antes del primer email, cada lead pasa por las reglas legales de su país. Si no hay base legal
+ * se queda retenido (no se le escribe) con el motivo; al autorizar el país en Ajustes se libera.
+ */
+function holdWithoutLegalBasis(ctx: TickCtx, id: string): void {
+  if (ctx.mode !== "live") return;
+  let held = 0;
+  let reason = "";
+  for (const l of ctx.d.leads) {
+    if (l.stage !== "qualified" || l.channel !== "email" || !l.email || l.metadata.legalHold || l.handoff) continue;
+    const b = emailBasis(ctx.d, l);
+    if (b.ok) continue;
+    l.metadata.legalHold = b.reason;
+    l.history.push({ at: ctx.now, agentId: id, action: "retenido", detail: b.reason });
+    held++;
+    reason = b.reason;
+  }
+  if (held) emit(ctx, { agentId: id, type: "anomaly", message: `${held} lead(s) retenidos sin email: ${reason}` });
+}
+
 async function reactivate(ctx: TickCtx, id: string, budget: number): Promise<number> {
   if (budget <= 0) return 0;
   let sent = 0;
   const days = ctx.d.policy.timing.reactivateAfterDays;
   const list = queue(ctx, id, (l) => l.stage === "lost" && l.metadata.softLost === true && !l.metadata.reactivated && !!l.email
+    && (ctx.mode !== "live" || emailBasis(ctx.d, l).ok)
     && waited(ctx, { tick: l.metadata.lostTick as number | undefined, at: l.metadata.lostAt as string | undefined }, 120, days * 24), budget);
   for (const lead of list) {
     try {
@@ -505,6 +545,7 @@ export function registerReply(ctx: TickCtx, lead: Lead, positive: boolean, text?
   if (v) v.replies++;
   lead.metadata.replied = true;
   lead.metadata.positive = positive;
+  learnOutcome(ctx, lead, positive ? 1 : 0);
   if (positive) { lead.metadata.repliedTick = ctx.tick; lead.metadata.repliedAt = ctx.now; }
   emit(ctx, { agentId: "sequencer", type: "reply", message: `Respuesta de ${lead.company} (${positive ? "interesado" : "no interesado"})`,
     payload: { leadId: lead.id, variantId: lead.variantId, positive } });
@@ -602,24 +643,32 @@ const abTester: Behavior = async (ctx, id) => {
   const exp = runningExperiment(ctx);
   agent(ctx, id).metrics.kpiValue = ctx.d.experiments.length;
   if (!exp || exp.variants.length < 2) return;
-  const [a, b] = [...exp.variants].sort((x, y) => y.replies / Math.max(1, y.sent) - x.replies / Math.max(1, x.sent)) as [Variant, Variant];
-  const min = Math.max(ctx.d.policy.thresholds.minSampleForAB, exp.reviewAfterSent ?? 0);
-  if (a.sent < min || b.sent < min) {
-    if (ctx.tick % 4 === 0) did(ctx, id, `Midiendo ${exp.name}: ${a.sent + b.sent}/${min * 2} envíos`, 0);
+  // Con Thompson el reparto es desigual: la muestra mínima se mide en envíos totales del experimento.
+  const total = exp.variants.reduce((n, v) => n + v.sent, 0);
+  const min = Math.max(ctx.d.policy.thresholds.minSampleForAB * exp.variants.length, exp.reviewAfterSent ?? 0);
+  if (total < min) {
+    if (ctx.tick % 4 === 0) did(ctx, id, `Midiendo ${exp.name}: ${total}/${min} envíos`, 0);
     return;
   }
+  // Probabilidad de que cada variante sea la mejor (posteriores Beta). Generador propio y reproducible:
+  // la misma muestra da la misma decisión y no altera la simulación.
+  const seed = [...`${exp.id}:${total}`].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0, 7);
+  const probs = probBest(exp.variants, createRng(seed));
+  const order = exp.variants.map((v, i) => ({ v, p: probs[i]! })).sort((x, y) => y.p - x.p);
+  const a = order[0]!.v, b = order[1]!.v, pBest = order[0]!.p;
   const z = zTest(a, b);
-  const rate = (v: Variant) => `${((v.replies / v.sent) * 100).toFixed(1)}%`;
-  const significant = z >= 1.64;
-  const exhausted = a.sent >= min * 3 && b.sent >= min * 3;
-  if (!significant && !exhausted) { did(ctx, id, `Sin ganador claro aún (z=${z.toFixed(2)})`, 0); return; }
+  const rate = (v: Variant) => `${((v.replies / Math.max(1, v.sent)) * 100).toFixed(1)}%`;
+  const pct = `${Math.round(pBest * 100)}%`;
+  const significant = pBest >= 0.95 && a.sent >= 20;
+  const exhausted = total >= min * 3;
+  if (!significant && !exhausted) { did(ctx, id, `Sin ganador claro aún (${a.label}: ${pct} de ser la mejor)`, 0); return; }
 
   agent(ctx, id).learningUntilTick = ctx.tick + 3;
   if (significant && ctx.d.policy.autoRotateWinners) {
     exp.status = "decided";
     exp.winnerId = a.id;
     upsertByTitle(ctx.d, { category: "learning", priority: 3, title: `Ganadora ${exp.name}`,
-      content: `"${a.subject}" (ángulo ${a.angle}) responde ${rate(a)} vs ${rate(b)} (z=${z.toFixed(2)}).`, tags: ["ab", "email"] }, id, ctx.now);
+      content: `"${a.subject}" (ángulo ${a.angle}) responde ${rate(a)} vs ${rate(b)}: ${pct} de probabilidad de ser la mejor (z=${z.toFixed(2)}).`, tags: ["ab", "email"] }, id, ctx.now);
     emit(ctx, { agentId: id, type: "learning", message: `Variante ganadora rotada automáticamente: ${a.label} (${rate(a)})` });
     did(ctx, id, `Rotando ganadora ${a.label}`);
     return;
@@ -628,7 +677,7 @@ const abTester: Behavior = async (ctx, id) => {
     agentId: id, kind: "pick", risk: "low", dedupeKey: `ab-${exp.id}`,
     title: `Elegir variante: ${exp.name}`,
     context: `${a.label} "${a.subject}": ${a.replies}/${a.sent} (${rate(a)}) · ${b.label} "${b.subject}": ${b.replies}/${b.sent} (${rate(b)}). ` +
-      `z=${z.toFixed(2)} ${significant ? "(significativo al 95%)" : "(sin significación; muestra agotada)"}.`,
+      `${a.label} tiene un ${pct} de probabilidad de ser la mejor ${significant ? "(decisión con un 95% de confianza)" : "(sin ganador claro; muestra agotada)"}.`,
     options: [
       { id: a.id, label: `${a.label} (${rate(a)})`, description: a.subject, recommended: true,
         action: { type: "select_variant", experimentId: exp.id, variantId: a.id } },
@@ -657,7 +706,9 @@ const caller: Behavior = async (ctx, id) => {
     && !l.metadata.callQueued && waited(ctx, { tick: l.metadata.lastCallTick as number | undefined, at: l.metadata.lastCallAt as string | undefined }, 3, t.callRetryAfterHours);
   // Speed to lead: primero quien acaba de responder; después, los leads fríos de teléfono
   const hot = queue(ctx, id, (l) => l.stage === "replied" && callable(l), cap(ctx, id));
-  const cold = queue(ctx, id, (l) => l.stage === "qualified" && l.channel === "phone" && l.score >= 70 && callable(l), cap(ctx, id) - hot.length);
+  // En real, la voz de IA no llama en frío: solo a quien ya tiene relación (respondió, pidió o consintió)
+  const cold = queue(ctx, id, (l) => l.stage === "qualified" && l.channel === "phone" && l.score >= 70 && callable(l)
+    && (ctx.mode !== "live" || voiceBasis(l).ok), cap(ctx, id) - hot.length);
   const targets = [...hot, ...cold];
   for (const lead of targets) {
     try {

@@ -194,6 +194,26 @@ describe.skipIf(!hasDocker)("plantillas de n8n (n8n real + proveedores falsos + 
     expect(await queries("clinicas-dentales", 1)).toEqual(["dentista en Gijón, Asturias"]);
   });
 
+  it("campaña genérica (España): recorre búsquedas y municipios con su provincia; sin campaña responde 400", async () => {
+    const src = new WebhookLeadSource(`${N8N}/webhook/labs24k-leads-campana`, TOKEN);
+    const campaign = { id: "espana-oficinas-virtuales:e2e:asesorias", sector: "gestoría",
+      queries: ["gestoría en {municipio}, {provincia}", "asesoría fiscal en {municipio}, {provincia}"],
+      places: [{ municipio: "Talavera de la Reina", provincia: "Toledo" }, { municipio: "Vigo", provincia: "Pontevedra" }] };
+    const seen: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const r = await src.fetch("asesorias", 5, campaign);
+      const city = i < 2 ? "Talavera de la Reina" : "Vigo";
+      expect(r.leads.length).toBeGreaterThan(0);
+      expect(r.leads[0]).toMatchObject({ sector: "gestoría", city, source: "asesorias" });
+      seen.push((calls.filter((c) => c.path === "/v1/places:searchText").at(-1)!.body as { textQuery: string }).textQuery);
+    }
+    expect(seen).toEqual(["gestoría en Talavera de la Reina, Toledo", "asesoría fiscal en Talavera de la Reina, Toledo", "gestoría en Vigo, Pontevedra"]);
+    // Otra campaña lleva su propio avance
+    await src.fetch("asesorias", 5, { ...campaign, id: "otra" });
+    expect((calls.filter((c) => c.path === "/v1/places:searchText").at(-1)!.body as { textQuery: string }).textQuery).toBe("gestoría en Talavera de la Reina, Toledo");
+    expect((await hook("labs24k-leads-campana", { source: "asesorias", max: 5 }, { authorization: `Bearer ${TOKEN}` })).status).toBe(400);
+  });
+
   it("conectores de la plataforma contra n8n: email, calendario, voz, enriquecimiento y Apify con el contrato exacto", async () => {
     const email = await new WebhookMessaging("email", `${N8N}/webhook/labs24k-email`, TOKEN)
       .send({ leadId: "lead_e2e_1", to: "direccion@dentalsol.example", subject: "Llamadas perdidas", body: "Hola Marta,\n¿hablamos?", variantId: null });

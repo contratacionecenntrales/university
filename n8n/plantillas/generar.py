@@ -125,6 +125,36 @@ FLOWS = {
   })).filter((l) => l.company);
   return reply(200, { leads, query });""",
     },
+    "leads-campana": {
+        "name": "labs24k · Fuente de leads (cualquier campaña, Google Maps)",
+        "path": "labs24k-leads-campana",
+        "doc": "Para cualquier campaña de la plataforma (p. ej. «Oficinas virtuales con IA · España»): la plataforma envía {source, max, campaign: {id, sector, queries, places}}; el flujo recorre municipios y búsquedas y pasa de página para no repetir empresas. No hay que tocarlo al cambiar de campaña.",
+        "config": "const CONFIG = {\n  TOKEN: '',\n  GOOGLE_API_KEY: 'AIza...',                    // Google Cloud → Places API (New)\n  BASE_URL: 'https://places.googleapis.com',\n};",
+        "code": r"""
+  const c = body.campaign;
+  if (!c || !Array.isArray(c.queries) || !c.queries.length || !Array.isArray(c.places) || !c.places.length)
+    return reply(400, { error: 'Falta la campaña: aplica una campaña en la plataforma (Ajustes → Empresa)' });
+  const max = Math.min(20, Math.max(1, Number(body.max) || 10));
+  // Estado persistente por campaña y sector: municipio, búsqueda y página (no se repiten empresas)
+  const state = $getWorkflowStaticData('global');
+  const key = `${String(c.id).slice(0, 200)}|${String(body.source).slice(0, 80)}`;
+  const st = state[key] || (state[key] = { m: 0, q: 0, token: null });
+  const place = c.places[st.m % c.places.length];
+  const query = String(c.queries[st.q % c.queries.length]).replace('{municipio}', place.municipio).replace('{provincia}', place.provincia);
+  const r = await http({
+    method: 'POST', url: `${CONFIG.BASE_URL}/v1/places:searchText`,
+    headers: { 'X-Goog-Api-Key': CONFIG.GOOGLE_API_KEY,
+      'X-Goog-FieldMask': 'places.displayName,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri,nextPageToken' },
+    body: { textQuery: query, languageCode: 'es', regionCode: 'ES', pageSize: max, ...(st.token ? { pageToken: st.token } : {}) },
+  });
+  st.token = r.nextPageToken || null;
+  if (!st.token) { st.q += 1; if (st.q % c.queries.length === 0) st.m += 1; }
+  const leads = (r.places || []).slice(0, max).map((p) => ({
+    company: p.displayName?.text, sector: c.sector, city: place.municipio,
+    phone: p.internationalPhoneNumber || p.nationalPhoneNumber || null, website: p.websiteUri || undefined, email: null,
+  })).filter((l) => l.company);
+  return reply(200, { leads, query });""",
+    },
     "leads-apify": {
         "name": "labs24k · Fuente de leads (Apify)",
         "path": "labs24k-leads-apify",

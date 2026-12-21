@@ -23,6 +23,10 @@ export interface Campaign {
   id: string;
   name: string;
   region: string;
+  /** País (ISO 3166-1 alfa-2): decide las reglas legales de cada canal. */
+  country?: string;
+  /** Provincia de cada municipio (para buscar sin ambigüedad: «Mérida, Badajoz»). */
+  provinceOf?: Record<string, string>;
   offer: { name: string; promise: string; cta: string };
   municipalities: string[];
   sectors: CampaignSector[];
@@ -33,13 +37,13 @@ export interface Campaign {
   readyCriteria: string[];
 }
 
-const MUNICIPIOS = [
+export const MUNICIPIOS = [
   "Oviedo", "Gijón", "Avilés", "Siero", "Langreo", "Mieres", "Castrillón", "San Martín del Rey Aurelio", "Corvera de Asturias",
   "Llanera", "Llanes", "Cangas de Onís", "Villaviciosa", "Ribadesella", "Cangas del Narcea", "Navia", "Valdés", "Grado",
   "Laviana", "Lena", "Aller", "Gozón", "Carreño", "Pravia", "Tineo", "Vegadeo", "Piloña", "Nava", "Colunga", "Cabrales",
 ];
 
-const OBJ_COMUNES = [
+export const OBJ_COMUNES = [
   { q: "No tengo tiempo", a: "Por eso mismo: son 20 minutos en su negocio y le enseño cuánto tiempo le devuelve cada semana. Si no le encaja, no le vuelvo a molestar." },
   { q: "Es caro", a: "Se compara con lo que cuesta una persona más o con los clientes que hoy se pierden por no contestar a tiempo. En la visita le doy números de su caso, sin compromiso." },
   { q: "Ya tengo a alguien que coge el teléfono", a: "Perfecto, no le sustituye: le cubre cuando está ocupado, fuera de horario, en vacaciones y en temporada alta, y le quita lo repetitivo." },
@@ -51,6 +55,7 @@ export const ASTURIAS_OFICINAS_VIRTUALES: Campaign = {
   id: "asturias-oficinas-virtuales",
   name: "Oficinas virtuales con IA · Asturias",
   region: "Asturias",
+  country: "ES",
   offer: {
     name: "Oficina virtual con IA",
     promise: "Un equipo digital que atiende el teléfono y el correo a cualquier hora, responde a los clientes, da citas y hace el seguimiento de los presupuestos, sin contratar a nadie más.",

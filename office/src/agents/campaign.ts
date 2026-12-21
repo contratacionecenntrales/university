@@ -21,6 +21,7 @@ export function renderCampaign(template: string, lead: Lead, c: Campaign): strin
     : (sector?.hooks[0] ?? `Muchas empresas de ${lead.sector} pierden clientes por no poder atender a tiempo el teléfono y el correo.`);
   const idea = sector?.ideas[0] ?? "que las llamadas y los emails se atiendan siempre y los presupuestos tengan seguimiento.";
   const fill = (t: string) => t.replaceAll("{{empresa}}", lead.company).replaceAll("{{ciudad}}", lead.city || c.region)
+    .replaceAll("{{provincia}}", c.provinceOf?.[lead.city] ?? c.region)
     .replaceAll("{{sector}}", lead.sector).replaceAll("{{contacto}}", lead.contact || "");
   return fill(template.replaceAll("{{gancho}}", hook).replaceAll("{{idea}}", idea.charAt(0).toLowerCase() + idea.slice(1)).replaceAll("{{firma}}", c.signature))
     .replace(/Hola ,/g, "Hola,").replace(/ ,/g, ",");

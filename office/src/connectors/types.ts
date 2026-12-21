@@ -36,8 +36,15 @@ export interface RawLead {
 }
 export interface LeadSourceConnector {
   status(): ConnectorStatus;
-  /** Devuelve hasta `max` leads nuevos de la fuente indicada. */
-  fetch(source: string, max: number): Promise<{ leads: RawLead[] } & Usage>;
+  /** Devuelve hasta `max` leads nuevos de la fuente indicada (con campaña: sus búsquedas y municipios). */
+  fetch(source: string, max: number, campaign?: LeadSourceCampaign): Promise<{ leads: RawLead[] } & Usage>;
+}
+/** Lo que necesita un flujo de n8n genérico para buscar empresas de una campaña sin repetir. */
+export interface LeadSourceCampaign {
+  id: string;
+  sector: string;
+  queries: string[];
+  places: { municipio: string; provincia: string }[];
 }
 
 // ------------------------------------------------------------------ Enriquecimiento

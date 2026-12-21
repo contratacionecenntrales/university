@@ -280,6 +280,8 @@ export interface AutonomyPolicy {
   /** Palancas de crecimiento activables. */
   /** Modo «llamas tú»: los interesados reales se entregan a una persona con su ficha de visita. */
   handoff: { enabled: boolean };
+  /** Cumplimiento: país por defecto y autorizaciones expresas del responsable para el email en frío (por país). */
+  compliance: { country: string; coldEmailAck: Record<string, { by: string; at: string }> };
   growth: {
     /** Lead magnet: la auditoría gratuita genera leads inbound (ya interesados). */
     leadMagnet: boolean;
@@ -405,7 +407,7 @@ export interface WeeklyReport {
 }
 
 /** Cambio parcial de política (los objetos anidados también admiten parciales). */
-export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics" | "growth" | "handoff">> & {
+export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics" | "growth" | "handoff" | "compliance">> & {
   handoff?: Partial<AutonomyPolicy["handoff"]>;
   growth?: Partial<AutonomyPolicy["growth"]>;
   thresholds?: Partial<AutonomyPolicy["thresholds"]>;
@@ -525,6 +527,8 @@ export interface OfficeData {
   reports: WeeklyReport[];
   /** Campaña comercial activa (sectores, ganchos, secuencia y criterios de entrega). */
   campaign?: import("@/campaigns/asturias").Campaign | null;
+  /** Puntuación que aprende de los resultados reales (regresión logística en línea). */
+  learning?: import("@/lib/learner").LearningModel;
 }
 
 export interface GlobalMetrics {

@@ -25,7 +25,7 @@ export function AutonomyModal({ open, onClose, snap }: { open: boolean; onClose:
 
   const save = async () => {
     setSaving(true);
-    try { await api("/api/policy", "PATCH", { ...p, autopilot: undefined }); onClose(); }
+    try { await api("/api/policy", "PATCH", { ...p, autopilot: undefined, compliance: undefined }); onClose(); }
     catch (e) { alert((e as Error).message); } finally { setSaving(false); }
   };
   const num = (v: string) => (v === "" ? 0 : Number(v));

@@ -240,6 +240,24 @@ export class Engine {
     return p;
   }
 
+  /**
+   * El responsable autoriza (o retira) el email en frío en un país cuya ley pide consentimiento previo.
+   * Queda registrado quién y cuándo; al autorizar se liberan los leads retenidos, al retirar se vuelven a revisar.
+   */
+  async setColdEmailAck(country: string, enabled: boolean, by: string): Promise<void> {
+    const c = country.toUpperCase();
+    await this.store.mutate((d) => {
+      const now = this.clock().toISOString();
+      const acks = { ...d.policy.compliance.coldEmailAck };
+      if (enabled) acks[c] = { by, at: now }; else delete acks[c];
+      d.policy.compliance = { ...d.policy.compliance, coldEmailAck: acks };
+      for (const l of d.leads) if (l.metadata.legalHold) delete l.metadata.legalHold;
+      d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: now, agentId: "director", type: "system",
+        message: enabled ? `Email en frío autorizado en ${c} por ${by} (bajo su responsabilidad)` : `Email en frío desactivado en ${c} por ${by}` });
+    });
+    await this.broadcast();
+  }
+
   async resolve(decisionId: string, optionId: string, note = "", actor = "humano"): Promise<void> {
     // Campañas de Meta: se crean (en pausa) ANTES de dar la decisión por resuelta. Si Meta falla, sigue pendiente.
     const action = await this.store.read((d) => {

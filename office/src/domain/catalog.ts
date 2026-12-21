@@ -236,6 +236,7 @@ export function defaultPolicy(): AutonomyPolicy {
     // fixedCostPerDayEur: herramientas, dominios, servidor y la parte de tu tiempo de supervisión
     economics: { usdToEur: 0.92, fixedCostPerDayEur: 120, expectedLifetimeMonths: 14 },
     handoff: { enabled: false },
+    compliance: { country: "ES", coldEmailAck: {} },
     growth: { leadMagnet: true, inboundPerDay: 6, depositEur: 0, annualOffer: true, testimonials: true, offerTesting: true },
   };
 }

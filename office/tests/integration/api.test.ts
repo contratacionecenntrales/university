@@ -238,8 +238,10 @@ describe("Jarvis", () => {
 
 describe("campaña Asturias y modo «llamas tú»", () => {
   it("se aplica con firma real, entrega interesados con ficha y la persona los gestiona", async () => {
-    const list = await json<{ id: string; municipalities: number }[]>(await s.api("/api/workspace/campaign"));
-    expect(list.some((c) => c.id === "asturias-oficinas-virtuales")).toBe(true);
+    const list = await json<{ presets: { id: string; municipalities: number }[]; regions: { key: string }[]; sectors: { key: string }[] }>(await s.api("/api/workspace/campaign"));
+    expect(list.presets.some((c) => c.id === "asturias-oficinas-virtuales")).toBe(true);
+    expect(list.presets.some((c) => c.id === "espana")).toBe(true);
+    expect(list.regions).toHaveLength(19);
     const preset = "asturias-oficinas-virtuales";
     // La firma con marcadores sin rellenar se rechaza (hay que identificarse)
     expect((await s.api("/api/workspace/campaign", { method: "POST", json: { preset, signature: "Un saludo,\n[Tu nombre] · [Tu empresa]" } })).status).toBe(400);
@@ -261,6 +263,29 @@ describe("campaña Asturias y modo «llamas tú»", () => {
     expect((await s.api("/api/handoff/no-existe", { method: "PATCH", json: { status: "won" } })).status).toBe(404);
     const after = await json<{ leadId: string; status: string; visitAt: string | null }[]>(await s.api("/api/handoff"));
     expect(after.find((h) => h.leadId === id)).toMatchObject({ status: "visit", visitAt: "2027-01-12T10:00:00.000Z" });
+  });
+
+  it("campaña España por comunidades y sectores; email en frío solo con la autorización expresa", async () => {
+    const sig = "Marta · labs24k · 600000000";
+    expect((await s.api("/api/workspace/campaign", { method: "POST", json: { preset: "espana", regions: ["narnia"], signature: sig } })).status).toBe(400);
+    const r = await s.api("/api/workspace/campaign", { method: "POST", json: { preset: "espana", regions: ["madrid", "galicia"], sectors: ["asesorias"], signature: sig } });
+    expect(r.status).toBe(200);
+    const body = await json<{ ok: boolean; campaign: { id: string; municipalities: number; sectors: number } }>(r);
+    expect(body.campaign.id).toBe("espana-oficinas-virtuales:galicia+madrid:asesorias");
+    expect(body.campaign.sectors).toBe(1);
+    expect((await json<OfficeSnapshot>(await s.api("/api/state"))).campaign?.id).toBe(body.campaign.id);
+
+    const c0 = await json<{ rules: { country: string; coldEmail: string }[]; compliance: { country: string; coldEmailAck: Record<string, unknown> } }>(await s.api("/api/workspace/compliance"));
+    expect(c0.rules.find((r) => r.country === "ES")!.coldEmail).toBe("consent");
+    expect(c0.compliance.coldEmailAck.ES).toBeUndefined();
+    // Sin la frase exacta no se autoriza; en países donde ya está permitido no hace falta
+    expect((await s.api("/api/workspace/compliance", { method: "POST", json: { country: "ES", coldEmailAck: true, confirm: "vale" } })).status).toBe(400);
+    expect((await s.api("/api/workspace/compliance", { method: "POST", json: { country: "FR", coldEmailAck: true, confirm: "ASUMO LA RESPONSABILIDAD" } })).status).toBe(400);
+    expect((await s.api("/api/workspace/compliance", { method: "POST", json: { country: "ES", coldEmailAck: true, confirm: "ASUMO LA RESPONSABILIDAD" } })).status).toBe(200);
+    const c1 = await json<typeof c0>(await s.api("/api/workspace/compliance"));
+    expect(c1.compliance.coldEmailAck.ES).toBeDefined();
+    expect((await s.api("/api/workspace/compliance", { method: "POST", json: { country: "ES", coldEmailAck: false } })).status).toBe(200);
+    expect((await json<typeof c0>(await s.api("/api/workspace/compliance"))).compliance.coldEmailAck.ES).toBeUndefined();
   });
 });
 

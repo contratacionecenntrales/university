@@ -83,9 +83,9 @@ function execute(d: OfficeData, action: DecisionAction, dec: Decision, now: stri
       return;
     }
     case "extend_experiment": {
-      // Se sigue midiendo hasta duplicar la muestra actual: evita volver a preguntar en el tick siguiente.
+      // Se sigue midiendo hasta duplicar la muestra total actual: evita volver a preguntar en el tick siguiente.
       const exp = d.experiments.find((e) => e.id === action.experimentId);
-      if (exp) exp.reviewAfterSent = Math.max(...exp.variants.map((v) => v.sent)) * 2;
+      if (exp) exp.reviewAfterSent = exp.variants.reduce((n, v) => n + v.sent, 0) * 2;
       return;
     }
     case "add_brain_entry":
