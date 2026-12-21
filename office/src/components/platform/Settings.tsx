@@ -226,7 +226,7 @@ function ConnectionsTab({ me }: { me: Me }) {
                 </div>
                 <p className="mt-1 text-xs text-muted">{blocked ? `No incluido en el plan ${w.planInfo.name}.` : c.help}</p>
                 <div className="mt-2 flex gap-2">
-                  <input aria-label={`URL de ${c.label}`} className={inputCls} value={form[c.field] ?? ""} onChange={(e) => set(c.field, e.target.value)} placeholder="https://n8n.tu-dominio.com/webhook/…" disabled={!!blocked} />
+                  <input aria-label={`URL de ${c.label}`} className={inputCls} value={form[c.field] ?? ""} onChange={(e) => set(c.field, e.target.value)} placeholder="https://n8n.labs24k.com/webhook/…" disabled={!!blocked} />
                   <Button onClick={() => void test(c.id)} disabled={!form[c.field]}>Probar</Button>
                 </div>
               </div>
@@ -252,7 +252,7 @@ function ConnectionsTab({ me }: { me: Me }) {
           {data.metaAdsServiceProvided
             ? <p className="text-xs text-muted sm:col-span-2">El servicio de análisis y creación de campañas lo pone la plataforma: solo necesitas tu token y tu cuenta publicitaria.</p>
             : <>
-              <label className="space-y-1 text-sm"><span>URL del servicio</span><input className={inputCls} value={form.metaAdsServiceUrl ?? ""} onChange={(e) => set("metaAdsServiceUrl", e.target.value)} placeholder="https://agencia.tu-dominio.com" /></label>
+              <label className="space-y-1 text-sm"><span>URL del servicio</span><input className={inputCls} value={form.metaAdsServiceUrl ?? ""} onChange={(e) => set("metaAdsServiceUrl", e.target.value)} placeholder="https://agencia.labs24k.com" /></label>
               <label className="space-y-1 text-sm"><span>Clave del servicio</span><input className={inputCls} value={form.metaAdsServiceKey ?? ""} onChange={(e) => set("metaAdsServiceKey", e.target.value)} /></label>
             </>}
           <label className="space-y-1 text-sm sm:col-span-2"><span>Token de Meta (usuario del sistema)</span><input className={inputCls} value={form.metaAccessToken ?? ""} onChange={(e) => set("metaAccessToken", e.target.value)} placeholder="ads_read (+ ads_management para crear en pausa)" /></label>

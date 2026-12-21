@@ -1,8 +1,8 @@
 {
-  "name": "Atlas · Email (Resend)",
+  "name": "labs24k · Email (Resend)",
   "nodes": [
     {
-      "id": "48d071ef-2e15-5ec9-a6b5-d06d5862e82e",
+      "id": "97f8cf3d-d364-54c7-8175-1b26640dfd84",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -10,16 +10,16 @@
         0,
         0
       ],
-      "webhookId": "e4560872-3ec9-5221-bd73-c7a327f1dfc7",
+      "webhookId": "acd099b6-0873-5127-9b5f-c0b9777c2387",
       "parameters": {
         "httpMethod": "POST",
-        "path": "atlas-email",
+        "path": "labs24k-email",
         "responseMode": "responseNode",
         "options": {}
       }
     },
     {
-      "id": "5b123d8c-f991-5d10-9fd7-0659d94b5142",
+      "id": "322f55fa-03fe-59c6-bf3f-fd38c8317f82",
       "name": "Procesar",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -34,7 +34,7 @@
       }
     },
     {
-      "id": "1ea77fde-7fcc-5920-9b82-da03791bd896",
+      "id": "b51caa6a-6376-5737-b310-b56417cd99ca",
       "name": "Responder",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
@@ -51,7 +51,7 @@
       }
     },
     {
-      "id": "14f9685b-ac69-53b1-a3b9-46d12b4813c2",
+      "id": "65ecac72-0f2e-5338-a7d9-008632da00f6",
       "name": "Instrucciones",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
@@ -62,7 +62,7 @@
       "parameters": {
         "width": 680,
         "height": 200,
-        "content": "## Atlas · Email (Resend)\nCanal Email. La plataforma envía {to, subject, body, leadId}. Resend entrega el email.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+        "content": "## labs24k · Email (Resend)\nCanal Email. La plataforma envía {to, subject, body, leadId}. Resend entrega el email.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
       }
     }
   ],
@@ -96,7 +96,7 @@
     "saveDataSuccessExecution": "none"
   },
   "pinData": {},
-  "id": "6b4036847e1c591d",
+  "id": "284e46b90a015539",
   "active": false,
   "meta": {
     "templateCredsSetupCompleted": true

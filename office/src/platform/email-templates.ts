@@ -1,8 +1,8 @@
 // Plantillas de los emails de la plataforma (HTML sencillo y compatible + versión de texto).
 import type { Mail } from "./email";
 
-const brand = () => process.env.NEXT_PUBLIC_BRAND_NAME ?? "Atlas IA";
-const support = () => process.env.NEXT_PUBLIC_SUPPORT_EMAIL ?? "soporte@tu-dominio.com";
+const brand = () => process.env.NEXT_PUBLIC_BRAND_NAME ?? "labs24k";
+const support = () => process.env.NEXT_PUBLIC_SUPPORT_EMAIL ?? "soporte@labs24k.com";
 const legal = () => process.env.NEXT_PUBLIC_LEGAL_NAME ?? "Tu Empresa S.L.";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

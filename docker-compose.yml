@@ -9,6 +9,7 @@ services:
     environment:
       DOMAIN: ${DOMAIN:?define DOMAIN en .env}
       N8N_DOMAIN: ${N8N_DOMAIN:?define N8N_DOMAIN en .env}
+      ROOT_DOMAIN: ${ROOT_DOMAIN:-labs24k.com}
       ACME_EMAIL: ${ACME_EMAIL:?define ACME_EMAIL en .env}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro

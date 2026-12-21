@@ -1,8 +1,8 @@
 {
-  "name": "Atlas · Fuente de leads (Asturias, Google Maps)",
+  "name": "labs24k · Fuente de leads (Asturias, Google Maps)",
   "nodes": [
     {
-      "id": "cb35498f-a3f3-5fd2-b5f4-b698fdca7077",
+      "id": "6cedaec4-6a62-50b2-8b55-f92cffd1882f",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -10,16 +10,16 @@
         0,
         0
       ],
-      "webhookId": "d90afc31-256f-5f23-8cfe-eb9a3cff7084",
+      "webhookId": "14591695-dceb-5604-9b44-dc2b75dd0bcc",
       "parameters": {
         "httpMethod": "POST",
-        "path": "atlas-leads-asturias",
+        "path": "labs24k-leads-asturias",
         "responseMode": "responseNode",
         "options": {}
       }
     },
     {
-      "id": "28f1844a-70cc-5c4b-903f-41929b94adb6",
+      "id": "baca888f-66a9-532f-852b-ff70584fcf1f",
       "name": "Procesar",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -34,7 +34,7 @@
       }
     },
     {
-      "id": "a44ea18d-a28f-5283-8000-f5aa53700aa7",
+      "id": "b3f9d44a-6ee5-5450-ade9-8e843cf69cd8",
       "name": "Responder",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
@@ -51,7 +51,7 @@
       }
     },
     {
-      "id": "9e6693e0-2f65-59c6-8de6-6f12cf68a9a3",
+      "id": "1becd5ee-911a-5467-b962-7dc84a96f071",
       "name": "Instrucciones",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
@@ -62,7 +62,7 @@
       "parameters": {
         "width": 680,
         "height": 200,
-        "content": "## Atlas · Fuente de leads (Asturias, Google Maps)\nCampaña de Asturias: para cada sector (source) recorre los municipios y las búsquedas, pasando de página para no repetir empresas.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+        "content": "## labs24k · Fuente de leads (Asturias, Google Maps)\nCampaña de Asturias: para cada sector (source) recorre los municipios y las búsquedas, pasando de página para no repetir empresas.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
       }
     }
   ],
@@ -96,7 +96,7 @@
     "saveDataSuccessExecution": "none"
   },
   "pinData": {},
-  "id": "8d4f1ce352ab5616",
+  "id": "d7e49f0e41215b6f",
   "active": false,
   "meta": {
     "templateCredsSetupCompleted": true

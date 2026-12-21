@@ -33,8 +33,8 @@ describe("TOTP", () => {
 async function withMfa(p: Platform) {
   const email = `mfa${++n}@empresa.test`;
   const r = await p.signup({ email, name: "Ana", password: PW, company: "Clínica", kind: "live" }, { ip: `10.9.0.${n}` });
-  const setup = await p.mfaSetup(r.user.id, "Atlas IA");
-  expect(setup.url).toMatch(/^otpauth:\/\/totp\/Atlas%20IA%3Amfa\d+%40empresa\.test\?secret=/);
+  const setup = await p.mfaSetup(r.user.id, "labs24k");
+  expect(setup.url).toMatch(/^otpauth:\/\/totp\/labs24k%3Amfa\d+%40empresa\.test\?secret=/);
   await expect(p.mfaEnable(r.user.id, "000000")).rejects.toThrow(/incorrecto/);
   const step = currentStep();
   const { recoveryCodes } = await p.mfaEnable(r.user.id, totpAt(setup.secret, step));

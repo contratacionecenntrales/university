@@ -1,8 +1,8 @@
 {
-  "name": "Atlas · Enriquecimiento (Hunter)",
+  "name": "labs24k · Enriquecimiento (Hunter)",
   "nodes": [
     {
-      "id": "6184959f-22c1-562c-b326-03abfa5ea045",
+      "id": "a038577f-fbb7-5679-bc59-6893f3da6503",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -10,16 +10,16 @@
         0,
         0
       ],
-      "webhookId": "dbfc575c-585f-569f-98a0-d3a585b60d98",
+      "webhookId": "fdf3b756-ca35-51f7-8429-9dcecf2f0c6e",
       "parameters": {
         "httpMethod": "POST",
-        "path": "atlas-enrich",
+        "path": "labs24k-enrich",
         "responseMode": "responseNode",
         "options": {}
       }
     },
     {
-      "id": "be199916-46c7-5970-9202-18b9ff6ce2da",
+      "id": "37f90a42-60f4-551b-9a4d-188d0ed99715",
       "name": "Procesar",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -34,7 +34,7 @@
       }
     },
     {
-      "id": "626efd89-1828-59bb-b9f9-559063aff3e6",
+      "id": "3dbbbf18-7e14-5cf5-ba62-a0cb663db380",
       "name": "Responder",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
@@ -51,7 +51,7 @@
       }
     },
     {
-      "id": "b857a210-5502-50e1-b20d-335d4982f4a4",
+      "id": "060218f5-fdd4-5acf-bf04-cac92692dac8",
       "name": "Instrucciones",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
@@ -62,7 +62,7 @@
       "parameters": {
         "width": 680,
         "height": 200,
-        "content": "## Atlas · Enriquecimiento (Hunter)\nEnriquecimiento. La plataforma envía {company, website, city}; Hunter busca el email de contacto del dominio.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+        "content": "## labs24k · Enriquecimiento (Hunter)\nEnriquecimiento. La plataforma envía {company, website, city}; Hunter busca el email de contacto del dominio.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
       }
     }
   ],
@@ -96,7 +96,7 @@
     "saveDataSuccessExecution": "none"
   },
   "pinData": {},
-  "id": "b16026ee9e395404",
+  "id": "2284524f4307551d",
   "active": false,
   "meta": {
     "templateCredsSetupCompleted": true

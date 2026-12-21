@@ -171,7 +171,7 @@ docker compose up -d --build
 ```
 
 - `app` (FastAPI) en `127.0.0.1:8000`, `n8n` en `127.0.0.1:5678`, Postgres+pgvector interno.
-- Pon delante un proxy con HTTPS (Caddy/Traefik) para `panel.tu-dominio.com` y `n8n.tu-dominio.com`.
+- Pon delante un proxy con HTTPS (Caddy/Traefik) para `www.labs24k.com` y `n8n.labs24k.com`.
 - ¿Supabase Cloud? Quita el servicio `db` y pon su cadena en `DATABASE_URL`.
 - El catálogo y las políticas se montan como volumen: edítalos y reinicia `app`.
 

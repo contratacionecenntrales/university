@@ -39,8 +39,8 @@ ASTURIAS = json.loads((OUT / "asturias-campana.json").read_text(encoding="utf-8"
 FLOWS = {
     # ------------------------------------------------------------------ EMAIL
     "email-resend": {
-        "name": "Atlas · Email (Resend)",
-        "path": "atlas-email",
+        "name": "labs24k · Email (Resend)",
+        "path": "labs24k-email",
         "doc": "Canal Email. La plataforma envía {to, subject, body, leadId}. Resend entrega el email.",
         "config": """const CONFIG = {
   TOKEN: '',                                   // token de salida de la plataforma
@@ -62,8 +62,8 @@ FLOWS = {
     },
     # ------------------------------------------------------------------ LEADS
     "leads-google-places": {
-        "name": "Atlas · Fuente de leads (Google Places)",
-        "path": "atlas-leads",
+        "name": "labs24k · Fuente de leads (Google Places)",
+        "path": "labs24k-leads",
         "doc": "Fuente de leads. La plataforma pide {source, max}; se buscan negocios en Google Maps (Places API New).",
         "config": """const CONFIG = {
   TOKEN: '',
@@ -93,8 +93,8 @@ FLOWS = {
   return reply(200, { leads });""",
     },
     "leads-asturias": {
-        "name": "Atlas · Fuente de leads (Asturias, Google Maps)",
-        "path": "atlas-leads-asturias",
+        "name": "labs24k · Fuente de leads (Asturias, Google Maps)",
+        "path": "labs24k-leads-asturias",
         "doc": "Campaña de Asturias: para cada sector (source) recorre los municipios y las búsquedas, pasando de página para no repetir empresas.",
         "config": "const CONFIG = {\n  TOKEN: '',\n  GOOGLE_API_KEY: 'AIza...',                    // Google Cloud → Places API (New)\n  BASE_URL: 'https://places.googleapis.com',\n"
                   + "  // Generado desde la campaña (office/src/campaigns/asturias.ts)\n"
@@ -126,8 +126,8 @@ FLOWS = {
   return reply(200, { leads, query });""",
     },
     "leads-apify": {
-        "name": "Atlas · Fuente de leads (Apify)",
-        "path": "atlas-leads-apify",
+        "name": "labs24k · Fuente de leads (Apify)",
+        "path": "labs24k-leads-apify",
         "doc": "Fuente de leads con cualquier actor de Apify (p. ej. Google Maps Scraper) en modo síncrono.",
         "config": """const CONFIG = {
   TOKEN: '',
@@ -156,8 +156,8 @@ FLOWS = {
     },
     # ------------------------------------------------------------------ ENRIQUECIMIENTO
     "enrich-hunter": {
-        "name": "Atlas · Enriquecimiento (Hunter)",
-        "path": "atlas-enrich",
+        "name": "labs24k · Enriquecimiento (Hunter)",
+        "path": "labs24k-enrich",
         "doc": "Enriquecimiento. La plataforma envía {company, website, city}; Hunter busca el email de contacto del dominio.",
         "config": """const CONFIG = {
   TOKEN: '',
@@ -178,8 +178,8 @@ FLOWS = {
     },
     # ------------------------------------------------------------------ CALENDARIO
     "calendar-calcom": {
-        "name": "Atlas · Calendario (Cal.com)",
-        "path": "atlas-calendar",
+        "name": "labs24k · Calendario (Cal.com)",
+        "path": "labs24k-calendar",
         "doc": "Agenda. La plataforma envía {leadId, email, contact, company}; se reserva el primer hueco libre del tipo de evento.",
         "config": """const CONFIG = {
   TOKEN: '',
@@ -214,8 +214,8 @@ FLOWS = {
     },
     # ------------------------------------------------------------------ VOZ
     "voice-vapi": {
-        "name": "Atlas · Agente de voz (Vapi)",
-        "path": "atlas-voice",
+        "name": "labs24k · Agente de voz (Vapi)",
+        "path": "labs24k-voice",
         "doc": "Voz. La plataforma envía {leadId, phone, contact, company, script}; Vapi hace la llamada. El resultado vuelve con el flujo «Resultado de llamada (Vapi)».",
         "config": """const CONFIG = {
   TOKEN: '',
@@ -237,13 +237,13 @@ FLOWS = {
   return reply(200, { ok: true, callId: r.id || null });""",
     },
     "voice-vapi-result": {
-        "name": "Atlas · Resultado de llamada (Vapi → plataforma)",
-        "path": "atlas-voice-result",
+        "name": "labs24k · Resultado de llamada (Vapi → plataforma)",
+        "path": "labs24k-voice-result",
         "doc": "Recibe el informe de fin de llamada de Vapi (Server URL) y lo envía a la plataforma como evento «call».",
         "config": """const CONFIG = {
   TOKEN: '',                                    // vacío: Vapi no envía Bearer; usa VAPI_SECRET si lo configuras en Vapi
   VAPI_SECRET: '',                              // «Server URL secret» de Vapi (cabecera x-vapi-secret)
-  PLATFORM_EVENTS_URL: 'https://app.tu-dominio.com/api/webhooks/wXXXX/events', // Ajustes → Conexiones → Webhooks entrantes
+  PLATFORM_EVENTS_URL: 'https://www.labs24k.com/api/webhooks/wXXXX/events', // Ajustes → Conexiones → Webhooks entrantes
   PLATFORM_SECRET: 'xxxxxxxx',                  // secreto de los webhooks entrantes del espacio
 };""",
         "code": r"""
@@ -263,12 +263,12 @@ FLOWS = {
     },
     # ------------------------------------------------------------------ EVENTOS ENTRANTES
     "events-resend": {
-        "name": "Atlas · Rebotes, quejas y respuestas → plataforma",
-        "path": "atlas-events",
+        "name": "labs24k · Rebotes, quejas y respuestas → plataforma",
+        "path": "labs24k-events",
         "doc": "Reenvía a la plataforma los rebotes y quejas de Resend (webhooks de Resend) y las respuestas de los leads (desde cualquier buzón/parser que haga POST {from, text}).",
         "config": """const CONFIG = {
   TOKEN: '',
-  PLATFORM_EVENTS_URL: 'https://app.tu-dominio.com/api/webhooks/wXXXX/events',
+  PLATFORM_EVENTS_URL: 'https://www.labs24k.com/api/webhooks/wXXXX/events',
   PLATFORM_SECRET: 'xxxxxxxx',
   // Palabras que indican baja o rechazo en una respuesta
   OPT_OUT: ['baja', 'no me escrib', 'no estoy interesad', 'eliminad', 'unsubscribe', 'stop'],
@@ -308,7 +308,7 @@ def code_node(flow: dict) -> str:
 
 
 def workflow(key: str, flow: dict) -> dict:
-    ids = {k: str(uuid.uuid5(uuid.NAMESPACE_URL, f"atlas/{key}/{k}")) for k in ("wh", "code", "resp", "whid", "wf")}
+    ids = {k: str(uuid.uuid5(uuid.NAMESPACE_URL, f"labs24k/{key}/{k}")) for k in ("wh", "code", "resp", "whid", "wf")}
     return {
         "name": flow["name"],
         "nodes": [
@@ -320,7 +320,7 @@ def workflow(key: str, flow: dict) -> dict:
             {"id": ids["resp"], "name": "Responder", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [520, 0],
              "parameters": {"respondWith": "json", "responseBody": "={{ JSON.stringify($json.body) }}",
                             "options": {"responseCode": "={{ $json.status }}"}}},
-            {"id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"atlas/{key}/note")), "name": "Instrucciones", "type": "n8n-nodes-base.stickyNote",
+            {"id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"labs24k/{key}/note")), "name": "Instrucciones", "type": "n8n-nodes-base.stickyNote",
              "typeVersion": 1, "position": [0, -240],
              "parameters": {"width": 680, "height": 200, "content": f"## {flow['name']}\n{flow['doc']}\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."}},
         ],

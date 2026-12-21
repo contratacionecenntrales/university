@@ -6,8 +6,8 @@ HTTPS automático. Probado de extremo a extremo con `docker compose` (HTTPS, coo
 real, n8n, esquemas por empresa, copia y restauración, reinicios).
 
 ```
-Internet ──443──▶ Caddy ──▶ platform:3000   (https://app.tu-dominio.com)
-                       └──▶ n8n:5678        (https://n8n.tu-dominio.com)
+Internet ──443──▶ Caddy ──▶ platform:3000   (https://www.labs24k.com)
+                       └──▶ n8n:5678        (https://n8n.labs24k.com)
           (interno)  platform ──▶ app:8000 (Meta Ads)   todos ──▶ db:5432   backup ──▶ ./backups
 ```
 
@@ -19,8 +19,8 @@ Solo Caddy publica puertos (80 y 443). PostgreSQL, el backend y n8n no son acces
 2. Instala Docker: `curl -fsSL https://get.docker.com | sh`
 3. Cortafuegos: abre solo 22 (SSH), 80 y 443.
    `ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw enable`
-4. En tu proveedor de DNS crea dos registros **A** con la IP del servidor:
-   `app.tu-dominio.com` y `n8n.tu-dominio.com`.
+4. En tu proveedor de DNS crea tres registros **A** con la IP del servidor:
+   `labs24k.com`, `www.labs24k.com` y `n8n.labs24k.com` (el dominio raíz redirige a `www`).
 
 ## 2. Código y configuración (10 min)
 
@@ -49,9 +49,9 @@ docker compose up -d --build
 docker compose ps          # todos "running"; db, app y platform "healthy"
 ```
 
-- Abre `https://app.tu-dominio.com`: el certificado HTTPS se emite solo en el primer acceso.
+- Abre `https://www.labs24k.com`: el certificado HTTPS se emite solo en el primer acceso.
 - Regístrate con el email de `PLATFORM_ADMIN_EMAILS`: tendrás la consola en `/admin`.
-- Abre `https://n8n.tu-dominio.com` y crea tu usuario de n8n.
+- Abre `https://n8n.labs24k.com` y crea tu usuario de n8n.
 
 > Si construyes detrás de un proxy corporativo con certificado propio, usa
 > `EXTRA_CA_FILE=/ruta/ca.crt docker compose -f docker-compose.yml -f deploy/compose.build-proxy.yml build`.
@@ -69,7 +69,7 @@ reputación con la de los emails de tu plataforma.
 ## 5. Stripe (20 min)
 
 1. Crea tres productos con precio mensual (Starter, Growth, Scale) y copia sus `price_…` a `STRIPE_PRICE_*`.
-2. *Developers → Webhooks*: endpoint `https://app.tu-dominio.com/api/billing/webhook` con los eventos
+2. *Developers → Webhooks*: endpoint `https://www.labs24k.com/api/billing/webhook` con los eventos
    `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
    `customer.subscription.deleted` e `invoice.payment_failed`. Copia el secreto a `STRIPE_WEBHOOK_SECRET`.
 3. *Settings → Billing → Customer portal*: actívalo (cambio de plan, método de pago, cancelación).
@@ -114,7 +114,7 @@ docker compose up -d --build
 
 | Qué | Cómo |
 |---|---|
-| Plataforma | `curl https://app.tu-dominio.com/api/health` → `{"ok":true}` |
+| Plataforma | `curl https://www.labs24k.com/api/health` → `{"ok":true}` |
 | Contenedores | `docker compose ps` |
 | Registros | `docker compose logs -f platform` (o `app`, `n8n`, `caddy`) |
 | Avisos externos | Un monitor gratuito (UptimeRobot, Better Stack) contra `/api/health` cada minuto |

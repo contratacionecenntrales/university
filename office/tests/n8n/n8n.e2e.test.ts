@@ -19,7 +19,7 @@ const IMAGE = process.env.N8N_IMAGE ?? "n8nio/n8n:2.48.4";
 const N8N_PORT = 5690; // 5679 lo usa el broker interno de tareas de n8n
 const N8N = `http://127.0.0.1:${N8N_PORT}`;
 const TOKEN = "tok-e2e-123";
-const CONTAINER = "atlas-n8n-e2e";
+const CONTAINER = "labs24k-n8n-e2e";
 const TEMPLATES = path.resolve(process.cwd(), "..", "n8n", "plantillas");
 
 const docker = (args: string[], opts: { timeout?: number } = {}) => execFileSync("docker", args, { encoding: "utf8", timeout: opts.timeout ?? 120_000, stdio: ["ignore", "pipe", "pipe"] });
@@ -110,7 +110,7 @@ beforeAll(async () => {
   }
   // Los webhooks de producción tardan un instante en registrarse tras el arranque
   for (let i = 0; i < 60; i++) {
-    const r = await hook("atlas-email", {}, { "x-connection-test": "1", authorization: `Bearer ${TOKEN}` }).catch(() => null);
+    const r = await hook("labs24k-email", {}, { "x-connection-test": "1", authorization: `Bearer ${TOKEN}` }).catch(() => null);
     if (r?.ok) break;
     await new Promise((r2) => setTimeout(r2, 1000));
   }
@@ -134,7 +134,7 @@ const lead = (over: Partial<Lead> = {}): Lead => ({
 describe.skipIf(!hasDocker)("plantillas de n8n (n8n real + proveedores falsos + plataforma real)", () => {
   it("todas las plantillas se importan y responden a la prueba de conexión sin llamar al proveedor", async () => {
     const before = calls.length;
-    for (const p of ["atlas-email", "atlas-leads", "atlas-leads-apify", "atlas-enrich", "atlas-calendar", "atlas-voice"]) {
+    for (const p of ["labs24k-email", "labs24k-leads", "labs24k-leads-apify", "labs24k-enrich", "labs24k-calendar", "labs24k-voice"]) {
       const r = await hook(p, { test: true }, { authorization: `Bearer ${TOKEN}`, "x-connection-test": "1" });
       expect(r.status, p).toBe(200);
       expect(await r.json(), p).toMatchObject({ ok: true, test: true });
@@ -143,14 +143,14 @@ describe.skipIf(!hasDocker)("plantillas de n8n (n8n real + proveedores falsos + 
   });
 
   it("sin el token de salida correcto responden 401", async () => {
-    for (const p of ["atlas-email", "atlas-leads", "atlas-calendar", "atlas-voice"]) {
+    for (const p of ["labs24k-email", "labs24k-leads", "labs24k-calendar", "labs24k-voice"]) {
       expect((await hook(p, { to: "a@b.es", body: "x" }, { authorization: "Bearer malo" })).status, p).toBe(401);
     }
   });
 
   it("la plataforma conecta los canales con las URLs de n8n y el botón «Probar» funciona", async () => {
-    const urls = { leadsWebhookUrl: `${N8N}/webhook/atlas-leads`, emailWebhookUrl: `${N8N}/webhook/atlas-email`, calendarWebhookUrl: `${N8N}/webhook/atlas-calendar`,
-      enrichWebhookUrl: `${N8N}/webhook/atlas-enrich`, voiceWebhookUrl: `${N8N}/webhook/atlas-voice`, outboundToken: TOKEN };
+    const urls = { leadsWebhookUrl: `${N8N}/webhook/labs24k-leads`, emailWebhookUrl: `${N8N}/webhook/labs24k-email`, calendarWebhookUrl: `${N8N}/webhook/labs24k-calendar`,
+      enrichWebhookUrl: `${N8N}/webhook/labs24k-enrich`, voiceWebhookUrl: `${N8N}/webhook/labs24k-voice`, outboundToken: TOKEN };
     expect((await s.api("/api/workspace/connections", { method: "PUT", json: urls })).status).toBe(200);
     for (const c of ["leads", "email", "calendar", "enrichment", "voice"]) {
       const r = await (await s.api("/api/workspace/connections/test", { method: "POST", json: { connector: c } })).json() as { ok: boolean; error?: string };
@@ -160,7 +160,7 @@ describe.skipIf(!hasDocker)("plantillas de n8n (n8n real + proveedores falsos + 
 
   it("fuente de leads + enriquecimiento: la plataforma trae negocios reales del proveedor y completa el email", async () => {
     await s.api("/api/workspace", { method: "PATCH", json: { profile: { leadSources: ["google-places"] } } });
-    await s.api("/api/workspace/connections", { method: "PUT", json: { leadsWebhookUrl: `${N8N}/webhook/atlas-leads` } }); // refresca fuentes
+    await s.api("/api/workspace/connections", { method: "PUT", json: { leadsWebhookUrl: `${N8N}/webhook/labs24k-leads` } }); // refresca fuentes
     for (let i = 0; i < 12; i++) await s.api("/api/engine", { method: "POST", json: { action: "tick", ticks: 1 } });
     const st = await (await s.api("/api/state")).json() as OfficeSnapshot;
     const leads = await (await s.api("/api/leads?q=dental")).json() as { items: { company: string; email: string | null; source: string }[] };
@@ -175,7 +175,7 @@ describe.skipIf(!hasDocker)("plantillas de n8n (n8n real + proveedores falsos + 
   });
 
   it("campaña Asturias: rota municipios, búsquedas y páginas sin repetir (estado guardado en n8n)", async () => {
-    const src = new WebhookLeadSource(`${N8N}/webhook/atlas-leads-asturias`, TOKEN);
+    const src = new WebhookLeadSource(`${N8N}/webhook/labs24k-leads-asturias`, TOKEN);
     const queries = async (source: string, n: number) => {
       const out: string[] = [];
       for (let i = 0; i < n; i++) {
@@ -195,25 +195,25 @@ describe.skipIf(!hasDocker)("plantillas de n8n (n8n real + proveedores falsos + 
   });
 
   it("conectores de la plataforma contra n8n: email, calendario, voz, enriquecimiento y Apify con el contrato exacto", async () => {
-    const email = await new WebhookMessaging("email", `${N8N}/webhook/atlas-email`, TOKEN)
+    const email = await new WebhookMessaging("email", `${N8N}/webhook/labs24k-email`, TOKEN)
       .send({ leadId: "lead_e2e_1", to: "direccion@dentalsol.example", subject: "Llamadas perdidas", body: "Hola Marta,\n¿hablamos?", variantId: null });
     expect(email.status).toBe("queued");
     const sent = calls.filter((c) => c.path === "/emails").at(-1)!;
     expect(sent.body).toMatchObject({ to: ["direccion@dentalsol.example"], subject: "Llamadas perdidas", text: "Hola Marta,\n¿hablamos?" });
     expect((sent.body as { html: string }).html).toContain("Hola Marta,<br>¿hablamos?");
 
-    const booking = await new WebhookCalendar(`${N8N}/webhook/atlas-calendar`, TOKEN).book(lead());
+    const booking = await new WebhookCalendar(`${N8N}/webhook/labs24k-calendar`, TOKEN).book(lead());
     expect(booking).toMatchObject({ booked: true, slot: "2026-12-02T10:00:00.000+01:00" });
     expect(calls.filter((c) => c.path === "/v2/bookings").at(-1)!.body).toMatchObject({ eventTypeId: 123456, attendee: { email: "direccion@dentalsol.example", language: "es" }, metadata: { leadId: "lead_e2e_1" } });
 
-    const call = await new WebhookVoice(`${N8N}/webhook/atlas-voice`, TOKEN).call(lead(), "Guion de prueba");
+    const call = await new WebhookVoice(`${N8N}/webhook/labs24k-voice`, TOKEN).call(lead(), "Guion de prueba");
     expect(call.outcome).toBe("queued");
     expect(calls.filter((c) => c.path === "/call").at(-1)!.body).toMatchObject({ customer: { number: "+34910000001" }, metadata: { leadId: "lead_e2e_1" } });
 
-    const en = await new WebhookEnrichment(`${N8N}/webhook/atlas-enrich`, TOKEN).enrich(lead({ email: null }));
+    const en = await new WebhookEnrichment(`${N8N}/webhook/labs24k-enrich`, TOKEN).enrich(lead({ email: null }));
     expect(en).toMatchObject({ found: true, email: "direccion@dentalsol.example", contact: "Marta Gil" });
 
-    const ap = await new WebhookLeadSource(`${N8N}/webhook/atlas-leads-apify`, TOKEN).fetch("principal", 5);
+    const ap = await new WebhookLeadSource(`${N8N}/webhook/labs24k-leads-apify`, TOKEN).fetch("principal", 5);
     expect(ap.leads[0]).toMatchObject({ company: "Dental Apify", email: "hola@apify-dental.example", source: "principal" });
   });
 
@@ -223,29 +223,29 @@ describe.skipIf(!hasDocker)("plantillas de n8n (n8n real + proveedores falsos + 
     // Rebote (formato de los webhooks de Resend)
     await s.api(`/api/workspace/connections`, { method: "GET" });
     const withEmail = await find("Clínica Dental Sol");
-    const r1 = await hook("atlas-events", { type: "email.bounced", data: { to: [withEmail.email] } });
+    const r1 = await hook("labs24k-events", { type: "email.bounced", data: { to: [withEmail.email] } });
     expect(r1.status).toBe(200);
     expect(await r1.json()).toMatchObject({ forwarded: { type: "bounce" } });
     expect((await find("Clínica Dental Sol")).stage).toBe("disqualified");
     // Ingesta de un lead con email y respuesta pidiendo la baja
     await fetch(`${s.url}/api/webhooks/${s.workspaceId}/leads`, { method: "POST", headers: { "content-type": "application/json", "x-webhook-secret": s.webhookSecret },
       body: JSON.stringify({ source: "web", leads: [{ company: "Dental Respuesta", email: "info@respuesta.example" }] }) });
-    const r2 = await hook("atlas-events", { from: "Info <info@respuesta.example>", subject: "Re: llamadas", text: "Por favor, dadme de baja" });
+    const r2 = await hook("labs24k-events", { from: "Info <info@respuesta.example>", subject: "Re: llamadas", text: "Por favor, dadme de baja" });
     expect(await r2.json()).toMatchObject({ forwarded: { type: "unsubscribe", email: "info@respuesta.example" } });
     expect((await find("Dental Respuesta")).stage).toBe("unsubscribed");
     // Respuesta con interés: llega con su texto (lo lee el Analista de interés)
     await fetch(`${s.url}/api/webhooks/${s.workspaceId}/leads`, { method: "POST", headers: { "content-type": "application/json", "x-webhook-secret": s.webhookSecret },
       body: JSON.stringify({ source: "web", leads: [{ company: "Fisio Interesada", email: "hola@fisio-interesada.example" }] }) });
-    const r2b = await hook("atlas-events", { from: "hola@fisio-interesada.example", subject: "Re: una idea", text: "Me interesa, llámeme mañana por la mañana" });
+    const r2b = await hook("labs24k-events", { from: "hola@fisio-interesada.example", subject: "Re: una idea", text: "Me interesa, llámeme mañana por la mañana" });
     expect(await r2b.json()).toMatchObject({ forwarded: { type: "reply", email: "hola@fisio-interesada.example", text: "Me interesa, llámeme mañana por la mañana", subject: "Re: una idea" } });
     // (Solo cuenta como respuesta si ya se le había escrito; un lead sin contactar no cambia de etapa)
     expect((await find("Fisio Interesada")).stage).toBe("sourced");
     // Informe de fin de llamada de Vapi → evento «call» en la plataforma
-    const r3 = await hook("atlas-voice-result", { message: { type: "end-of-call-report", endedReason: "customer-ended-call",
+    const r3 = await hook("labs24k-voice-result", { message: { type: "end-of-call-report", endedReason: "customer-ended-call",
       call: { metadata: { leadId: target.id } }, analysis: { structuredData: { outcome: "do_not_call" } } } });
     expect(await r3.json()).toMatchObject({ forwarded: { type: "call", leadId: target.id, outcome: "do_not_call" } });
     expect((await find("Sonrisas")).stage).toBe("unsubscribed");
     // Mensajes que no son de fin de llamada se ignoran
-    expect(await (await hook("atlas-voice-result", { message: { type: "status-update" } })).json()).toMatchObject({ ignored: "status-update" });
+    expect(await (await hook("labs24k-voice-result", { message: { type: "status-update" } })).json()).toMatchObject({ ignored: "status-update" });
   });
 });

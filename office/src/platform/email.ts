@@ -3,7 +3,7 @@
 //   resend → API de Resend (RESEND_API_KEY)
 //   smtp   → cualquier servidor SMTP (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_SECURE)
 //   log    → no envía: guarda cada email en DATA_DIR/outbox.jsonl (desarrollo y pruebas). Es el valor por defecto.
-// Remitente: EMAIL_FROM ("Marca <no-reply@tu-dominio.com>").
+// Remitente: EMAIL_FROM ("Marca <no-reply@labs24k.com>").
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
@@ -25,7 +25,7 @@ export function emailProvider(): EmailProvider {
   return p === "resend" || p === "smtp" ? p : "log";
 }
 
-const from = () => process.env.EMAIL_FROM ?? `${process.env.NEXT_PUBLIC_BRAND_NAME ?? "Atlas IA"} <no-reply@localhost>`;
+const from = () => process.env.EMAIL_FROM ?? `${process.env.NEXT_PUBLIC_BRAND_NAME ?? "labs24k"} <no-reply@localhost>`;
 
 /** Una línea de cabecera nunca puede llevar saltos de línea (evita inyección de cabeceras). */
 const clean = (s: string) => s.replace(/[\r\n]+/g, " ").trim();

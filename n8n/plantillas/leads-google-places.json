@@ -1,8 +1,8 @@
 {
-  "name": "Atlas · Fuente de leads (Google Places)",
+  "name": "labs24k · Fuente de leads (Google Places)",
   "nodes": [
     {
-      "id": "3b9b07e9-5eee-5aa4-a4ca-fac603c5c0e3",
+      "id": "2bee2942-4c8e-58a5-a098-c92f984a0d59",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -10,16 +10,16 @@
         0,
         0
       ],
-      "webhookId": "8b64fca2-195f-5316-8a9c-394ea1f77c96",
+      "webhookId": "8ea5d8c0-db3b-5f8d-b1e9-86a5ac03b777",
       "parameters": {
         "httpMethod": "POST",
-        "path": "atlas-leads",
+        "path": "labs24k-leads",
         "responseMode": "responseNode",
         "options": {}
       }
     },
     {
-      "id": "78143e42-829c-5f6b-963f-1fdd72f7f7aa",
+      "id": "833dc843-5d40-5acb-bca5-689d828dca8c",
       "name": "Procesar",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -34,7 +34,7 @@
       }
     },
     {
-      "id": "c83e222d-d2b6-55bd-9e9a-e3b40b8aa718",
+      "id": "c34e5b65-6ce6-547c-8cd2-e40d3c56fcac",
       "name": "Responder",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
@@ -51,7 +51,7 @@
       }
     },
     {
-      "id": "405bde69-dcd7-57b1-a7a6-af27608f0a9d",
+      "id": "e749f04a-fbcc-5aad-8baf-b990dcd839b8",
       "name": "Instrucciones",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
@@ -62,7 +62,7 @@
       "parameters": {
         "width": 680,
         "height": 200,
-        "content": "## Atlas · Fuente de leads (Google Places)\nFuente de leads. La plataforma pide {source, max}; se buscan negocios en Google Maps (Places API New).\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+        "content": "## labs24k · Fuente de leads (Google Places)\nFuente de leads. La plataforma pide {source, max}; se buscan negocios en Google Maps (Places API New).\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
       }
     }
   ],
@@ -96,7 +96,7 @@
     "saveDataSuccessExecution": "none"
   },
   "pinData": {},
-  "id": "ccb360524780503a",
+  "id": "6cd14312bf7253ef",
   "active": false,
   "meta": {
     "templateCredsSetupCompleted": true

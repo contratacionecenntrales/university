@@ -118,7 +118,7 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
   return (
     <main className="grid min-h-dvh place-items-center px-4 py-10">
       <div className="w-full max-w-md">
-        <Link href="/" className="mb-6 flex items-center justify-center gap-2 text-lg font-semibold"><span className="grid h-8 w-8 place-items-center rounded-lg bg-accent/20 text-accent">◆</span>{process.env.NEXT_PUBLIC_BRAND_NAME ?? "Atlas IA"}</Link>
+        <Link href="/" className="mb-6 flex items-center justify-center gap-2 text-lg font-semibold"><span className="grid h-8 w-8 place-items-center rounded-lg bg-accent/20 text-accent">◆</span>{process.env.NEXT_PUBLIC_BRAND_NAME ?? "labs24k"}</Link>
         <div className="rounded-2xl border border-line bg-panel p-6 shadow-xl">
           <h1 className="text-xl font-semibold">{title}</h1>
           {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}

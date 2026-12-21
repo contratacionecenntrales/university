@@ -14,6 +14,11 @@
 	reverse_proxy platform:3000
 }
 
+# Dominio raíz → www (labs24k.com → https://www.labs24k.com)
+{$ROOT_DOMAIN:labs24k.com} {
+	redir https://{$DOMAIN}{uri} permanent
+}
+
 # n8n (tus flujos y las plantillas de canales)
 {$N8N_DOMAIN} {
 	encode zstd gzip

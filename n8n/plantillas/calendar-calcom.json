@@ -1,8 +1,8 @@
 {
-  "name": "Atlas · Calendario (Cal.com)",
+  "name": "labs24k · Calendario (Cal.com)",
   "nodes": [
     {
-      "id": "e80eff76-304a-5620-86a2-1d4e348db6c4",
+      "id": "1f55d64d-cd3d-5cc0-aec8-3e8d9e4eb074",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -10,16 +10,16 @@
         0,
         0
       ],
-      "webhookId": "c444d555-ca24-5605-ba03-ca19f0fab7a6",
+      "webhookId": "6a53d77e-9f9a-59aa-a26f-414692069533",
       "parameters": {
         "httpMethod": "POST",
-        "path": "atlas-calendar",
+        "path": "labs24k-calendar",
         "responseMode": "responseNode",
         "options": {}
       }
     },
     {
-      "id": "9078be12-71e3-5994-a045-e5be388fdefa",
+      "id": "5086fa64-8e32-59fd-b64f-726d8add55ba",
       "name": "Procesar",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -34,7 +34,7 @@
       }
     },
     {
-      "id": "4bfebe85-bc21-5882-bd92-620f9231db17",
+      "id": "baaaee69-fe17-55b5-8da8-4ec0a9f27471",
       "name": "Responder",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
@@ -51,7 +51,7 @@
       }
     },
     {
-      "id": "e1fb675a-c737-5d72-b3ee-114123717f18",
+      "id": "43f34193-c68f-57a8-aac8-d0a572eb9a92",
       "name": "Instrucciones",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
@@ -62,7 +62,7 @@
       "parameters": {
         "width": 680,
         "height": 200,
-        "content": "## Atlas · Calendario (Cal.com)\nAgenda. La plataforma envía {leadId, email, contact, company}; se reserva el primer hueco libre del tipo de evento.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+        "content": "## labs24k · Calendario (Cal.com)\nAgenda. La plataforma envía {leadId, email, contact, company}; se reserva el primer hueco libre del tipo de evento.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
       }
     }
   ],
@@ -96,7 +96,7 @@
     "saveDataSuccessExecution": "none"
   },
   "pinData": {},
-  "id": "88e14d97492057c6",
+  "id": "afe33e0f3da65f51",
   "active": false,
   "meta": {
     "templateCredsSetupCompleted": true

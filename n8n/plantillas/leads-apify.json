@@ -1,8 +1,8 @@
 {
-  "name": "Atlas · Fuente de leads (Apify)",
+  "name": "labs24k · Fuente de leads (Apify)",
   "nodes": [
     {
-      "id": "d377fce3-5992-5c60-9a3c-9cc7b80a862d",
+      "id": "79985fd0-6b1c-532b-800f-68acc2fea1e1",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -10,16 +10,16 @@
         0,
         0
       ],
-      "webhookId": "016cd6c7-8068-538b-866a-9c8ac7b259ec",
+      "webhookId": "e873ccf5-69e6-54f1-9c07-0952966ccae3",
       "parameters": {
         "httpMethod": "POST",
-        "path": "atlas-leads-apify",
+        "path": "labs24k-leads-apify",
         "responseMode": "responseNode",
         "options": {}
       }
     },
     {
-      "id": "a2e46e93-240a-5eef-adeb-b59e326d76bd",
+      "id": "0d15735f-e022-5a6f-be65-2b9d6e99a1d0",
       "name": "Procesar",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -34,7 +34,7 @@
       }
     },
     {
-      "id": "d7abcfca-dafe-56cd-9f23-6c319c52daaf",
+      "id": "5b400ed0-7f06-5b31-a494-07ae17942e64",
       "name": "Responder",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
@@ -51,7 +51,7 @@
       }
     },
     {
-      "id": "c7a0e1d2-d809-5a0e-8ee1-c46d30d38aa5",
+      "id": "a014cf02-cb11-5007-8e8f-92807e2b79ef",
       "name": "Instrucciones",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
@@ -62,7 +62,7 @@
       "parameters": {
         "width": 680,
         "height": 200,
-        "content": "## Atlas · Fuente de leads (Apify)\nFuente de leads con cualquier actor de Apify (p. ej. Google Maps Scraper) en modo síncrono.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+        "content": "## labs24k · Fuente de leads (Apify)\nFuente de leads con cualquier actor de Apify (p. ej. Google Maps Scraper) en modo síncrono.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
       }
     }
   ],
@@ -96,7 +96,7 @@
     "saveDataSuccessExecution": "none"
   },
   "pinData": {},
-  "id": "558b2b934d715bcf",
+  "id": "4452ede8da295ad1",
   "active": false,
   "meta": {
     "templateCredsSetupCompleted": true
