@@ -13,7 +13,7 @@ const load = (f: string) => JSON.parse(readFileSync(path.join(DIR, f), "utf8")) 
 
 describe("plantillas de n8n", () => {
   it("hay una por canal y rutas de webhook únicas", () => {
-    expect(files.sort()).toEqual(["calendar-calcom.json", "email-resend.json", "enrich-hunter.json", "events-resend.json",
+    expect(files.sort()).toEqual(["calendar-calcom.json", "email-resend.json", "enrich-cascada.json", "enrich-hunter.json", "events-resend.json",
       "leads-apify.json", "leads-asturias.json", "leads-campana.json", "leads-google-places.json", "voice-vapi-result.json", "voice-vapi.json"]);
     const paths = files.map((f) => load(f).nodes.find((n) => n.type === "n8n-nodes-base.webhook")!.parameters.path);
     expect(new Set(paths).size).toBe(files.length);

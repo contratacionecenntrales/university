@@ -19,6 +19,9 @@ const Patch = z.object({
   maxActiveLeads: z.number().int().min(100).max(1_000_000).optional(),
   simTicksPerDay: z.number().int().min(10).max(100000).optional(),
   handoff: z.object({ enabled: z.boolean().optional() }).strict().optional(),
+  acquisition: z.object({
+    monthlySpendEur: z.object(Object.fromEntries(["frio", "contenido", "referido", "anuncios"].map((k) => [k, z.number().min(0).max(10_000_000).optional()]))).strict().optional(),
+  }).strict().optional(),
   growth: z.object({
     leadMagnet: z.boolean().optional(),
     inboundPerDay: z.number().int().min(0).max(500).optional(),

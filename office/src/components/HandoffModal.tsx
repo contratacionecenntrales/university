@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { HandoffItem, HandoffStatus } from "@/domain/types";
 import { api, type LiveSnapshot } from "@/hooks/useOffice";
@@ -107,8 +107,32 @@ function HandoffCard({ h, initiallyOpen }: { h: HandoffItem; initiallyOpen: bool
             </div>
             {err && <p className="text-xs text-paused" role="alert">{err}</p>}
           </div>
+          {h.status === "won" && h.referralCode && <ReferralLink code={h.referralCode} company={h.company} />}
         </div>
       )}
     </li>
+  );
+}
+
+let formPathCache: Promise<string | null> | null = null;
+/** Enlace de recomendación de un cliente ganado: quien entra por él llega como referido (con relación previa). */
+function ReferralLink({ code, company }: { code: string; company: string }) {
+  const [path, setPath] = useState<string | null>(null);
+  useEffect(() => {
+    formPathCache ??= fetch("/api/workspace/inbound", { cache: "no-store" }).then((r) => r.json()).then((x: { formPath?: string }) => x.formPath ?? null).catch(() => null);
+    void formPathCache.then(setPath);
+  }, []);
+  if (!path) return null;
+  const url = `${window.location.origin}${path}?ref=${code}`;
+  const text = `Hola, soy cliente de esta empresa y me ayudan con las llamadas y las citas. Si te interesa, pide aquí tu auditoría gratuita: ${url}`;
+  return (
+    <div className="rounded-xl border border-working/40 bg-working/10 p-3 text-sm" data-testid="referral-link">
+      <p className="font-semibold">Pide a {company} que te recomiende</p>
+      <p className="mt-1 break-all"><a className="text-accent underline" href={url} target="_blank" rel="noreferrer">{url}</a></p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button onClick={() => void navigator.clipboard?.writeText(url)}>Copiar enlace</Button>
+        <a className="rounded-lg border border-line px-3 py-1 text-sm hover:border-accent" href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer">Mensaje para WhatsApp</a>
+      </div>
+    </div>
   );
 }

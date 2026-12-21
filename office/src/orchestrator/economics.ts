@@ -1,6 +1,7 @@
 // Economía unitaria y cuello de botella (marcos de Hormozi):
 // - LTGP:CAC >= 3:1 -> el negocio puede escalar; < 1 -> cada cliente cuesta más de lo que deja.
 // - Se arregla UNA cosa: la etapa del embudo más alejada de su referencia.
+import { engineStats } from "./attribution";
 import type { FunnelStep, OfferTest, OfficeData, SegmentStats, WeeklyReport } from "@/domain/types";
 
 /** Referencias orientativas de un embudo B2B sano (ajustables). */
@@ -68,6 +69,8 @@ export interface Economics {
   speedToLead: number | null;
   showRatePct: number | null;
   money: OfficeData["counters"]["money"];
+  /** Motores de captación en los últimos 30 días (coste por interesado). */
+  engines: ReturnType<typeof engineStats>;
 }
 
 const days = (d: Readonly<OfficeData>) => Math.max(1, Math.ceil(d.counters.tick / Math.max(1, d.policy.simTicksPerDay)));
@@ -186,5 +189,11 @@ export function economics(d: Readonly<OfficeData>, mode: "simulation" | "live" =
     speedToLead: m.speedCount ? Math.round((m.speedSum / m.speedCount) * 10) / 10 : null,
     showRatePct: meetings ? Math.round(((d.counters.funnel?.showed ?? 0) / meetings) * 1000) / 10 : null, // = funnel.show
     money: m,
+    engines: engineStats(d, latestTimestamp(d)),
   };
+}
+
+/** «Ahora» para la ventana de 30 días sin depender del reloj del sistema (sirve en simulación y en real). */
+function latestTimestamp(d: Readonly<OfficeData>): string {
+  return d.events.at(-1)?.timestamp ?? new Date().toISOString();
 }

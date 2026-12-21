@@ -5,6 +5,7 @@ import { type HandoffItem,
 } from "@/domain/types";
 
 import { channelHealth } from "@/agents/behaviors";
+import { engineOf } from "./attribution";
 
 import { economics } from "./economics";
 
@@ -79,5 +80,6 @@ export function handoffItems(d: Readonly<OfficeData>): HandoffItem[] {
   return d.leads.filter((l) => l.handoff).map((l) => ({
     ...structuredClone(l.handoff!), leadId: l.id, company: l.company, sector: l.sector, city: l.city, contact: l.contact,
     phone: l.phone, email: l.email, website: typeof l.metadata.website === "string" ? l.metadata.website : null,
+    referralCode: typeof l.metadata.referralCode === "string" ? l.metadata.referralCode : null, origin: engineOf(l),
   })).sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || b.readyAt.localeCompare(a.readyAt)).slice(0, 200);
 }

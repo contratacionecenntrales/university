@@ -4,6 +4,7 @@
 import { lifetimeGrossProfit, OFFERS } from "@/domain/offers";
 import type { ClientRecord, Lead, OfferTest, OfferVariant, OfficeData, SegmentStats } from "@/domain/types";
 import { uid } from "@/lib/sim";
+import { ensureReferralCode } from "./referral";
 
 export function segment(d: OfficeData, kind: "bySource" | "bySector", key: string): SegmentStats {
   const map = d.counters[kind];
@@ -55,6 +56,7 @@ export interface CloseOptions {
 
 export function closeDeal(d: OfficeData, lead: Lead, now: string, opts: CloseOptions = {}): void {
   if (lead.deal) return; // idempotente
+  ensureReferralCode(lead);
   const isDownsell = !!lead.metadata.downsell;
   const offer = isDownsell ? OFFERS.downsell : OFFERS.core;
   const baseSetup = !isDownsell && opts.variant ? opts.variant.setup : offer.setup;

@@ -58,6 +58,8 @@ export interface Workspace {
   createdBy: string;
   /** Secreto de los webhooks entrantes de este espacio (cabecera x-webhook-secret). */
   webhookSecret: string;
+  /** Clave pública del formulario de auditoría (/f/<clave>): no da acceso a nada, solo permite dejar datos. */
+  publicKey?: string;
   profile: { sector?: string; website?: string; country?: string; leadSources?: string[]; weeklyEmail?: boolean };
   onboardingDone: boolean;
   billing: { stripeCustomerId?: string; stripeSubscriptionId?: string; currentPeriodEnd?: string | null };

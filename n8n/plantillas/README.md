@@ -16,6 +16,7 @@ Probadas con **n8n 2.48** real (Docker) de extremo a extremo: `cd office && npm 
 | `leads-campana.json` | Fuentes de leads (**cualquier campaña**: la plataforma le pasa búsquedas y municipios; no se toca al cambiar de campaña) | Google Places API (New) | `/webhook/labs24k-leads-campana` |
 | `leads-asturias.json` | Fuentes de leads (campaña Asturias: 30 municipios × 12 sectores, sin repetir) | Google Places API (New) | `/webhook/labs24k-leads-asturias` |
 | `enrich-hunter.json` | Enriquecimiento | Hunter.io | `/webhook/labs24k-enrich` |
+| `enrich-cascada.json` | Enriquecimiento en cascada | La web de la empresa (gratis) y, si no, Hunter.io; prefiere info@/contacto@ | `/webhook/labs24k-enrich-cascada` |
 | `email-resend.json` | Email | Resend | `/webhook/labs24k-email` |
 | `calendar-calcom.json` | Calendario | Cal.com (API v2) | `/webhook/labs24k-calendar` |
 | `voice-vapi.json` | Voz / telefonía | Vapi | `/webhook/labs24k-voice` |

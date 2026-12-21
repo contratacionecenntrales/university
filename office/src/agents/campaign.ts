@@ -7,6 +7,7 @@ import type { Handoff, IntentCategory, Lead, VisitBrief } from "@/domain/types";
 import { agent, charge, countFunnel, did, emit, fail, moveLead, queue, release, suppress, type TickCtx } from "@/orchestrator/context";
 import { track } from "@/orchestrator/usage";
 import { uid } from "@/lib/sim";
+import { ensureReferralCode } from "@/orchestrator/referral";
 
 import { IntentClassification, LeadHook, ReplyAnswer, VisitBriefOut } from "./schemas";
 
@@ -249,6 +250,7 @@ export function updateHandoffIn(ctx: Pick<TickCtx, "d" | "now" | "tick"> & Parti
     h.status = patch.status;
     lead.history.push({ at: ctx.now, agentId: "handoff", action: `interesado: ${patch.status}`, detail: by });
     if (patch.status === "visit") countFunnel(ctx.d, lead, "meeting");
+    if (patch.status === "won") ensureReferralCode(lead); // su enlace para recomendarnos
   }
   h.updatedAt = ctx.now;
   lead.updatedAt = ctx.now;

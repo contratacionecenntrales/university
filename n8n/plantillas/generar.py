@@ -206,6 +206,65 @@ FLOWS = {
   const contact = [pick.first_name, pick.last_name].filter(Boolean).join(' ') || undefined;
   return reply(200, { found: true, email: pick.value, contact, phone: pick.phone_number || null, costUsd: 0 });""",
     },
+    "enrich-cascada": {
+        "name": "labs24k · Enriquecimiento en cascada (web → Hunter)",
+        "path": "labs24k-enrich-cascada",
+        "doc": "Enriquecimiento en cascada. 1) Lee la web de la empresa (inicio, contacto y aviso legal) y saca el email y el teléfono publicados, prefiriendo direcciones genéricas (info@, contacto@), que son las que se pueden usar en España. 2) Si no hay, prueba Hunter. Sin coste en el primer paso.",
+        "config": """const CONFIG = {
+  TOKEN: '',
+  HUNTER_API_KEY: '',                           // opcional: https://hunter.io/api-keys (vacío = solo la web)
+  HUNTER_URL: 'https://api.hunter.io',
+  PATHS: ['/', '/contacto', '/contact', '/aviso-legal'],
+  PREFER_GENERIC: true,                         // info@, contacto@… antes que direcciones personales
+  ALLOW_PRIVATE_SITES: false,                   // nunca leer direcciones internas (solo para pruebas)
+};""",
+        "code": r"""
+  const site = String(body.website || '').trim();
+  // Sin la clase URL (no existe en el entorno de los nodos Code): protocolo, host y puerto a mano
+  const m = site.match(/^(?:(https?):\/\/)?([A-Za-z0-9.-]+)(?::(\d{1,5}))?(?:[\/?#]|$)/i);
+  if (!m || (/^[a-z]+:\/\//i.test(site) && !/^https?:\/\//i.test(site))) return reply(200, { found: false, costUsd: 0, source: 'none' });
+  const host = m[2].toLowerCase();
+  const origin = `${(m[1] || 'https').toLowerCase()}://${host}${m[3] ? ':' + m[3] : ''}`;
+  const internal = host === 'localhost' || /^[\d.]+$/.test(host) || host.includes(':') || /\.(local|internal|lan)$/.test(host);
+  if (internal && !CONFIG.ALLOW_PRIVATE_SITES) return reply(200, { found: false, costUsd: 0, source: 'none', reason: 'dirección interna' });
+  const domain = host.replace(/^www\./, '');
+  const GENERIC = /^(info|contacto|contact|hola|hello|admin|administracion|oficina|recepcion|clinica|reservas|citas|comercial|ventas|atencion|secretaria|despacho|consultas)[.@_-]?/i;
+  const JUNK = /(\.(png|jpe?g|gif|svg|webp)$)|sentry|wixpress|example\.|@2x|u00/i;
+  const emails = new Map();
+  let phone = null, read = 0, lastError = null;
+  for (const p of CONFIG.PATHS.slice(0, 5)) {
+    let html = '';
+    try {
+      const page = await http({ method: 'GET', url: origin + (p.startsWith('/') ? p : '/' + p), json: false, timeout: 8000, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; labs24k-enrich)' } });
+      html = (typeof page === 'string' ? page : (typeof Buffer !== 'undefined' && Buffer.isBuffer(page)) ? page.toString('utf8') : JSON.stringify(page || '')).slice(0, 400000);
+      read++;
+    } catch (e) { lastError = String((e && e.message) || e).slice(0, 200); continue; }
+    const text = html.replace(/&#64;|&commat;|\s?\[at\]\s?|\s?\(at\)\s?/gi, '@');
+    for (const m of text.matchAll(/(?:mailto:)?([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24})/g)) {
+      const e = m[1].toLowerCase().replace(/^mailto:/, '');
+      if (!JUNK.test(e)) emails.set(e, (emails.get(e) || 0) + 1);
+    }
+    if (!phone) {
+      const tel = html.match(/href=["']tel:([+\d\s().-]{6,})["']/i) || text.match(/(?:\+34[\s.-]?)?[6789]\d{2}[\s.-]?\d{2,3}[\s.-]?\d{2,3}[\s.-]?\d{0,3}/);
+      if (tel) phone = (tel[1] || tel[0]).trim().slice(0, 30);
+    }
+    if ([...emails.keys()].some((e) => e.endsWith('@' + domain) && GENERIC.test(e))) break;
+  }
+  const rank = (e) => (e.endsWith('@' + domain) ? 0 : 2) + (CONFIG.PREFER_GENERIC && GENERIC.test(e) ? 0 : 1);
+  const best = [...emails.keys()].sort((a, b) => rank(a) - rank(b) || emails.get(b) - emails.get(a))[0];
+  if (best) return reply(200, { found: true, email: best, phone, generic: GENERIC.test(best), source: 'web', costUsd: 0 });
+  if (CONFIG.HUNTER_API_KEY) {
+    const r = await http({ method: 'GET', url: `${CONFIG.HUNTER_URL}/v2/domain-search`, qs: { domain, limit: 10, api_key: CONFIG.HUNTER_API_KEY } });
+    const list = (r.data && r.data.emails) || [];
+    const generic = list.find((e) => e.type === 'generic' || GENERIC.test(e.value || ''));
+    const pick = (CONFIG.PREFER_GENERIC && generic) || list.sort((a, b) => (b.confidence || 0) - (a.confidence || 0))[0];
+    if (pick) {
+      const contact = [pick.first_name, pick.last_name].filter(Boolean).join(' ') || undefined;
+      return reply(200, { found: true, email: pick.value, contact, phone: phone || pick.phone_number || null, generic: pick === generic, source: 'hunter', costUsd: 0.01 });
+    }
+  }
+  return reply(200, { found: !!phone, phone, source: phone ? 'web' : 'none', pagesRead: read, error: lastError, costUsd: 0 });""",
+    },
     # ------------------------------------------------------------------ CALENDARIO
     "calendar-calcom": {
         "name": "labs24k · Calendario (Cal.com)",

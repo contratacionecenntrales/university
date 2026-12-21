@@ -33,6 +33,31 @@ export const IngestBody = z.object({
   leads: z.array(LeadIn).min(1).max(500),
 });
 
+/** Formulario público de auditoría gratuita. `hp` es un campo trampa invisible: si llega relleno, es un bot. */
+export const InboundFormBody = z.object({
+  company: z.string().trim().min(2).max(160),
+  contact: z.string().trim().max(120).optional(),
+  email: z.string().trim().email().max(200).optional().or(z.literal("")),
+  phone: z.string().trim().max(40).regex(/^[+\d][\d\s().-]{5,}$/, "Teléfono no válido").optional().or(z.literal("")),
+  sector: z.string().max(80).optional(),
+  city: z.string().max(80).optional(),
+  website: z.string().max(300).optional(),
+  message: z.string().max(2000).optional(),
+  page: z.string().max(200).optional(),
+  ref: z.string().regex(/^[a-z0-9]{6,16}$/).optional().or(z.literal("")),
+  lostEur: z.number().min(0).max(100_000_000).optional(),
+  /** Debe marcarse: es la base legal para contactarle. */
+  consent: z.literal(true, { error: "Acepta que te contactemos para enviarte la auditoría" }),
+  hp: z.string().max(0).optional(),
+  /** Milisegundos desde que se abrió el formulario (los bots lo envían al instante). */
+  elapsedMs: z.number().int().min(0).optional(),
+}).strict().refine((f) => !!f.email || !!f.phone, { message: "Indica un email o un teléfono" });
+export type InboundFormBodyT = z.infer<typeof InboundFormBody>;
+/** Lo que recibe el motor: el formulario validado más el texto de consentimiento mostrado. */
+export type InboundForm = Omit<InboundFormBodyT, "consent" | "hp" | "elapsedMs" | "email" | "phone" | "ref"> & {
+  email?: string | null; phone?: string | null; ref?: string | null; consentText: string;
+};
+
 export const ExternalEvent = z.object({
   type: z.enum(["reply", "bounce", "spam", "unsubscribe", "call", "meeting", "payment", "churn"]),
   amount: z.number().min(0).max(1_000_000).optional(),

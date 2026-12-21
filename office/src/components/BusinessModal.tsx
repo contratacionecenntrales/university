@@ -1,7 +1,10 @@
 "use client";
 
+import { useState } from "react";
+
 import { OFFERS } from "@/domain/offers";
-import type { LiveSnapshot } from "@/hooks/useOffice";
+import { api, type LiveSnapshot } from "@/hooks/useOffice";
+import type { AcqEngine } from "@/orchestrator/attribution";
 import { BENCHMARKS } from "@/orchestrator/economics";
 
 import { Chip, Modal } from "./ui";
@@ -135,6 +138,8 @@ export function BusinessModal({ open, onClose, snap }: { open: boolean; onClose:
           </section>
         )}
 
+        <EnginesSection snap={snap} />
+
         <section className="grid gap-4 sm:grid-cols-2" data-testid="segments">
           {([["Por fuente", e.segments.bySource], ["Por sector", e.segments.bySector]] as const).map(([title, rows]) => (
             <div key={title}>
@@ -184,5 +189,44 @@ export function BusinessModal({ open, onClose, snap }: { open: boolean; onClose:
         </section>
       </div>
     </Modal>
+  );
+}
+
+/** Motores de captación (30 días): interesados, clientes y coste por interesado con el gasto que declaras. */
+function EnginesSection({ snap }: { snap: LiveSnapshot }) {
+  const en = snap.economics.engines;
+  const [spend, setSpend] = useState<Record<string, string>>(() =>
+    Object.fromEntries(en.rows.map((r) => [r.engine, r.spendEur ? String(r.spendEur) : ""])));
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    try {
+      const monthlySpendEur = Object.fromEntries(Object.entries(spend).map(([k, v]) => [k, Math.max(0, Number(v) || 0)])) as Record<AcqEngine, number>;
+      await api("/api/policy", "PATCH", { acquisition: { monthlySpendEur } });
+    } finally { setSaving(false); }
+  };
+  return (
+    <section data-testid="engines">
+      <h3 className="mb-1 text-sm font-semibold">Motores de captación · últimos 30 días</h3>
+      <p className="mb-2 text-xs text-muted">{en.advice}</p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[560px] text-xs tabular-nums">
+          <thead className="text-left text-muted"><tr><th className="py-1">Motor</th><th>Leads</th><th>Interesados</th><th>Visitas</th><th>Clientes</th><th>Gasto/mes</th><th>€/interesado</th><th>€/cliente</th></tr></thead>
+          <tbody>
+            {en.rows.map((r) => (
+              <tr key={r.engine} className={`border-t border-line ${r.engine === en.best ? "text-working" : ""}`} data-engine={r.engine}>
+                <td className="py-1">{r.label}</td><td>{r.leads}</td><td>{r.interested}</td><td>{r.visits}</td><td>{r.won}</td>
+                <td><input aria-label={`Gasto mensual en ${r.label}`} inputMode="numeric" className="w-20 rounded border border-line bg-panel-2 px-1 py-0.5"
+                  value={spend[r.engine] ?? ""} placeholder="0" onChange={(ev) => setSpend({ ...spend, [r.engine]: ev.target.value.replace(/[^\d.]/g, "") })} /></td>
+                <td>{r.costPerInterested !== null ? eur(r.costPerInterested) : "—"}</td><td>{r.costPerWon !== null ? eur(r.costPerWon) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <button className="mt-2 rounded-lg border border-line px-3 py-1 text-xs hover:border-accent disabled:opacity-60" disabled={saving} onClick={() => void save()}>
+        {saving ? "Guardando…" : "Guardar gasto mensual"}
+      </button>
+    </section>
   );
 }

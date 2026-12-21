@@ -35,7 +35,7 @@ export function Settings({ me, initialTab }: { me: Me; initialTab?: string }) {
         ))}
       </div>
       <div className="mt-6">
-        {tab === "company" && <><CampaignCard me={me} /><ComplianceCard /><CompanyTab me={me} /></>}
+        {tab === "company" && <><CampaignCard me={me} /><InboundCard /><ComplianceCard /><CompanyTab me={me} /></>}
         {tab === "connections" && <ConnectionsTab me={me} />}
         {tab === "team" && <TeamTab me={me} />}
         {tab === "billing" && <BillingTab me={me} />}
@@ -129,6 +129,41 @@ function CampaignCard({ me }: { me: Me }) {
 
 interface ComplianceInfo { rules: { country: string; label: string; coldEmail: string; law: string; note: string }[];
   compliance: { country: string; coldEmailAck: Record<string, { by: string; at: string }> } }
+
+/** Captación entrante: formulario de auditoría del espacio (web, anuncios, referidos) y páginas por sector y ciudad. */
+function InboundCard() {
+  const [info, setInfo] = useState<{ key: string; formPath: string; live: boolean; sitePages: boolean } | null>(null);
+  const [copied, setCopied] = useState("");
+  useEffect(() => { void fetch("/api/workspace/inbound", { cache: "no-store" }).then((r) => r.json()).then((x) => { if (x?.key) setInfo(x); }); }, []);
+  if (!info) return null;
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  const url = `${origin}${info.formPath}`;
+  const embed = `<iframe src="${url}" style="width:100%;min-height:760px;border:0" title="Auditoría gratuita"></iframe>`;
+  const copy = (t: string, what: string) => { void navigator.clipboard?.writeText(t); setCopied(what); };
+  return (
+    <Card title="Captación entrante" desc="Quien rellena el formulario pide que le contactes: llega como interesado con su consentimiento guardado (vale en España y en toda la UE).">
+      <div className="space-y-3 text-sm" data-testid="inbound-card">
+        {!info.live && <p className="text-muted">Es un espacio de demostración: el formulario solo funciona en espacios reales.</p>}
+        <div>
+          <p className="text-xs font-semibold uppercase text-muted">Tu formulario de auditoría gratuita</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <a className="break-all text-accent underline" href={info.formPath} target="_blank" rel="noreferrer" data-testid="form-url">{url}</a>
+            <Button onClick={() => copy(url, "enlace")}>Copiar enlace</Button>
+            <Button onClick={() => copy(embed, "código")}>Copiar código para tu web</Button>
+          </div>
+          {copied && <p className="mt-1 text-xs text-working">Copiado el {copied}.</p>}
+        </div>
+        <ul className="list-disc space-y-1 pl-5 text-muted">
+          <li>Ponlo en tu web, en la firma del email, en tus anuncios y en Google Business.</li>
+          <li>Cada cliente ganado tiene su enlace de recomendación (en 🔥 Interesados → Ganado): quien llega por él viene como referido.</li>
+          <li>{info.sitePages
+            ? <>Las páginas por sector y ciudad (<a className="underline" href="/oficina-virtual" target="_blank" rel="noreferrer">/oficina-virtual</a>) envían sus solicitudes a este espacio.</>
+            : <>Las páginas por sector y ciudad de <a className="underline" href="/oficina-virtual" target="_blank" rel="noreferrer">/oficina-virtual</a> envían a la clave de PUBLIC_FORM_KEY del servidor (pon esta clave para recibirlas aquí: <code>{info.key}</code>).</>}</li>
+        </ul>
+      </div>
+    </Card>
+  );
+}
 
 /** Base legal del email en frío por país: en España hace falta autorizarlo expresamente (y se registra quién). */
 function ComplianceCard() {

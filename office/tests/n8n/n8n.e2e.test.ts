@@ -57,6 +57,13 @@ function startFake(): Promise<void> {
       if (p === "/v2/slots") return send(200, { status: "success", data: { "2026-12-02": [{ start: "2026-12-02T10:00:00.000+01:00" }, { start: "2026-12-02T11:00:00.000+01:00" }] } });
       if (p === "/v2/bookings") return send(201, { status: "success", data: { uid: "bk_1", start: (body as { start: string }).start } });
       if (p === "/call") return send(201, { id: "call_789" });
+      // Webs de empresa para el enriquecimiento en cascada: «localhost» no publica emails; 127.0.0.1 sí, en /contacto
+      if (req.method === "GET" && ["/", "/contacto", "/contact", "/aviso-legal"].includes(p)) {
+        res.setHeader("content-type", "text/html; charset=utf-8");
+        const empty = (req.headers.host ?? "").startsWith("localhost");
+        if (empty || p !== "/contacto") return res.end("<html><body><h1>Clínica</h1><a href='/contacto'>Contacto</a><img src='logo@2x.png'></body></html>");
+        return res.end("<html><body><p>Escríbenos: <a href='mailto:marta.gil@dentalsol.example'>Marta</a> o info&#64;dentalsol.example</p><a href='tel:+34 910 000 001'>Llamar</a></body></html>");
+      }
       return send(404, { error: "no simulado" });
     });
   });
@@ -74,7 +81,10 @@ function configure(platform: TestServer, dir: string) {
     js = js.replace(/BASE_URL: '[^']*'/, `BASE_URL: '${FAKE}'`)
       .replace(/RESEND_API_KEY: '[^']*'/, "RESEND_API_KEY: 're_fake'")
       .replace(/PLATFORM_EVENTS_URL: '[^']*'/, `PLATFORM_EVENTS_URL: '${platform.url}/api/webhooks/${platform.workspaceId}/events'`)
-      .replace(/PLATFORM_SECRET: '[^']*'/, `PLATFORM_SECRET: '${platform.webhookSecret}'`);
+      .replace(/PLATFORM_SECRET: '[^']*'/, `PLATFORM_SECRET: '${platform.webhookSecret}'`)
+      .replace("ALLOW_PRIVATE_SITES: false", "ALLOW_PRIVATE_SITES: true")
+      .replace(/HUNTER_URL: '[^']*'/, `HUNTER_URL: '${FAKE}'`)
+      .replace("HUNTER_API_KEY: '',", "HUNTER_API_KEY: 'hk_fake',");
     node.parameters.jsCode = js;
     writeFileSync(path.join(dir, f), JSON.stringify(wf));
   }
@@ -212,6 +222,22 @@ describe.skipIf(!hasDocker)("plantillas de n8n (n8n real + proveedores falsos + 
     await src.fetch("asesorias", 5, { ...campaign, id: "otra" });
     expect((calls.filter((c) => c.path === "/v1/places:searchText").at(-1)!.body as { textQuery: string }).textQuery).toBe("gestoría en Talavera de la Reina, Toledo");
     expect((await hook("labs24k-leads-campana", { source: "asesorias", max: 5 }, { authorization: `Bearer ${TOKEN}` })).status).toBe(400);
+  });
+
+  it("enriquecimiento en cascada: email genérico de la web y, si no hay, Hunter", async () => {
+    const port = new URL(FAKE).port;
+    const enrich = new WebhookEnrichment(`${N8N}/webhook/labs24k-enrich-cascada`, TOKEN);
+    const base = { id: "l", company: "Clínica Dental Sol", city: "Madrid", email: null, phone: null, employees: 0, metadata: {} } as unknown as Parameters<WebhookEnrichment["enrich"]>[0];
+    const raw = await (await hook("labs24k-enrich-cascada", { company: "x", website: `http://127.0.0.1:${port}` }, { authorization: `Bearer ${TOKEN}` })).json();
+    expect(raw).toMatchObject({ found: true, email: "info@dentalsol.example", source: "web" });
+    const web = await enrich.enrich({ ...base, metadata: { website: `http://127.0.0.1:${port}` } } as typeof base);
+    expect(web).toMatchObject({ found: true, email: "info@dentalsol.example", phone: "+34 910 000 001" });
+    const before = calls.filter((c) => c.path === "/v2/domain-search").length;
+    const hunter = await enrich.enrich({ ...base, metadata: { website: `http://localhost:${port}` } } as typeof base);
+    expect(hunter).toMatchObject({ found: true, email: "direccion@dentalsol.example", contact: "Marta Gil" });
+    expect(calls.filter((c) => c.path === "/v2/domain-search").length).toBe(before + 1);
+    // Sin web: no se inventa nada
+    expect(await enrich.enrich({ ...base, metadata: {} } as typeof base)).toMatchObject({ found: false });
   });
 
   it("conectores de la plataforma contra n8n: email, calendario, voz, enriquecimiento y Apify con el contrato exacto", async () => {

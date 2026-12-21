@@ -11,6 +11,7 @@ import { updateHandoffIn } from "@/agents/campaign";
 import { upsertByTitle } from "@/brain/shared-brain";
 import type { AutonomyPolicy, Decision, HandoffStatus, Lead, OfficeSnapshot, PolicyPatch } from "@/domain/types";
 import { createRng, type Rng, uid } from "@/lib/sim";
+import type { InboundForm } from "@/lib/schemas";
 
 import { applyCallOutcome, registerReply } from "@/agents/behaviors";
 import { countFunnel, createDecision, moveLead, pauseAgent, resumeAgent, type TickCtx } from "./context";
@@ -229,7 +230,8 @@ export class Engine {
       const economics = { ...d.policy.economics, ...(patch.economics ?? {}) };
       const growth = { ...d.policy.growth, ...(patch.growth ?? {}) };
       const handoff = { ...d.policy.handoff, ...(patch.handoff ?? {}) };
-      d.policy = { ...d.policy, ...patch, thresholds: t, timing, economics, growth, handoff };
+      const acquisition = { monthlySpendEur: { ...d.policy.acquisition.monthlySpendEur, ...(patch.acquisition?.monthlySpendEur ?? {}) } };
+      d.policy = { ...d.policy, ...patch, thresholds: t, timing, economics, growth, handoff, acquisition };
       d.policy.tickMs = Math.min(60_000, Math.max(250, d.policy.tickMs));
       d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: new Date().toISOString(), agentId: "director", type: "system",
         message: `Política actualizada: ${Object.keys(patch).join(", ")}` });
@@ -374,6 +376,61 @@ export class Engine {
       const src = d.sources.find((s) => s.id === source);
       if (src) src.leads += created;
       return { created, duplicates };
+    });
+    await this.broadcast();
+    return res;
+  }
+
+  /**
+   * Formulario público de auditoría (páginas por sector y ciudad, formulario del espacio, enlaces de referido).
+   * Quien lo rellena pide expresamente que le contacten: queda como lead inbound con consentimiento registrado.
+   */
+  async captureInbound(f: InboundForm): Promise<{ leadId: string; created: boolean; referred: boolean }> {
+    const res = await this.store.mutate((d) => {
+      const now = this.clock().toISOString();
+      const email = f.email?.trim().toLowerCase() || null;
+      const referrer = f.ref ? d.leads.find((l) => l.metadata.referralCode === f.ref) : undefined;
+      const engine = referrer ? "referido" : "contenido";
+      const source = referrer ? "referidos" : "lead-magnet";
+      const consent = { consent: true, consentAt: now, consentText: f.consentText.slice(0, 400), inbound: true, engine,
+        ...(f.page ? { page: f.page.slice(0, 200) } : {}),
+        ...(f.message ? { inboundMessage: f.message.slice(0, 2000) } : {}),
+        ...(typeof f.lostEur === "number" ? { calcLostEur: Math.round(f.lostEur) } : {}),
+        ...(referrer ? { referredBy: referrer.id } : {}) };
+      // Pide que le contacten: lo que dijera antes (baja) queda sustituido por este consentimiento expreso
+      d.suppression = d.suppression.filter((x) => x !== email && x !== f.phone);
+      const existing = email ? d.leads.find((l) => l.email?.toLowerCase() === email) : undefined;
+      if (existing) {
+        Object.assign(existing.metadata, consent);
+        delete existing.metadata.legalHold;
+        if (f.phone && !existing.phone) existing.phone = f.phone;
+        existing.history.push({ at: now, agentId: "prospector", action: "inbound", detail: `pidió la auditoría${f.page ? ` en ${f.page}` : ""}` });
+        if (!["replied", "meeting", "won"].includes(existing.stage) && !existing.handoff) {
+          existing.stage = "verified"; // vuelve a pasar por el Archivista, que lo entrega como interesado
+          existing.lockedBy = null; existing.lockUntilTick = null;
+        }
+        existing.updatedAt = now;
+        return { leadId: existing.id, created: false, referred: !!referrer };
+      }
+      if (!d.sources.some((s) => s.id === source)) {
+        d.sources.push({ id: source, name: referrer ? "Referidos de clientes" : "Web · auditoría gratuita", active: true, quality: 1, leads: 0, sent: 0, bounces: 0, openedTick: d.counters.tick });
+      }
+      const lead: Lead = {
+        id: uid("lead"), company: f.company.trim().slice(0, 160), contact: (f.contact ?? "").trim().slice(0, 120), email, phone: f.phone?.trim() || null,
+        sector: (f.sector ?? "").trim().slice(0, 80) || "desconocido", city: (f.city ?? "").trim().slice(0, 80), employees: 0,
+        channel: email ? "email" : "phone", stage: "sourced", score: 0, source, variantId: null, touches: 0, lastTouchTick: null, lastTouchAt: null,
+        lockedBy: null, lockUntilTick: null,
+        history: [{ at: now, agentId: "prospector", action: "inbound", detail: referrer ? `referido por ${referrer.company}` : `auditoría gratuita${f.page ? ` · ${f.page}` : ""}` }],
+        metadata: { website: f.website?.trim() || null, ...consent }, createdAt: now, updatedAt: now,
+      };
+      d.leads.push(lead);
+      track(d, "leads", 1, now);
+      d.counters.money.inbound += 1;
+      if (referrer) d.counters.money.referrals += 1;
+      d.sources.find((s) => s.id === source)!.leads += 1;
+      d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: now, agentId: "prospector", type: "task",
+        message: referrer ? `${referrer.company} nos recomienda a ${lead.company} (formulario)` : `Nueva solicitud de auditoría: ${lead.company}${lead.city ? ` (${lead.city})` : ""}` });
+      return { leadId: lead.id, created: true, referred: !!referrer };
     });
     await this.broadcast();
     return res;

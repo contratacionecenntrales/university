@@ -282,6 +282,8 @@ export interface AutonomyPolicy {
   handoff: { enabled: boolean };
   /** Cumplimiento: país por defecto y autorizaciones expresas del responsable para el email en frío (por país). */
   compliance: { country: string; coldEmailAck: Record<string, { by: string; at: string }> };
+  /** Captación: gasto mensual declarado por motor (anuncios, datos, herramientas) para el coste por interesado. */
+  acquisition: { monthlySpendEur: Partial<Record<import("@/orchestrator/attribution").AcqEngine, number>> };
   growth: {
     /** Lead magnet: la auditoría gratuita genera leads inbound (ya interesados). */
     leadMagnet: boolean;
@@ -407,8 +409,9 @@ export interface WeeklyReport {
 }
 
 /** Cambio parcial de política (los objetos anidados también admiten parciales). */
-export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics" | "growth" | "handoff" | "compliance">> & {
+export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics" | "growth" | "handoff" | "compliance" | "acquisition">> & {
   handoff?: Partial<AutonomyPolicy["handoff"]>;
+  acquisition?: Partial<AutonomyPolicy["acquisition"]>;
   growth?: Partial<AutonomyPolicy["growth"]>;
   thresholds?: Partial<AutonomyPolicy["thresholds"]>;
   timing?: Partial<AutonomyPolicy["timing"]>;
@@ -575,6 +578,10 @@ export interface HandoffItem extends Handoff {
   phone: string | null;
   email: string | null;
   website: string | null;
+  /** Clientes ganados: código para su enlace de recomendación. */
+  referralCode: string | null;
+  /** Vino por el formulario o por un referido (consentimiento registrado). */
+  origin: "contenido" | "referido" | "frio" | "anuncios";
 }
 
 export interface ConnectorStatus {

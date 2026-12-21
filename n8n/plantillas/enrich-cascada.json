@@ -1,0 +1,104 @@
+{
+  "name": "labs24k · Enriquecimiento en cascada (web → Hunter)",
+  "nodes": [
+    {
+      "id": "fb9e018a-6aec-55ca-82dd-37b55f4ebf68",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "0088ae2b-8943-5763-b1e6-b0b1cf51e0b5",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "labs24k-enrich-cascada",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "4636b093-e92d-5513-aa05-8ce552f65fb6",
+      "name": "Procesar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ═════════ CONFIGURA AQUÍ ═════════\nconst CONFIG = {\n  TOKEN: '',\n  HUNTER_API_KEY: '',                           // opcional: https://hunter.io/api-keys (vacío = solo la web)\n  HUNTER_URL: 'https://api.hunter.io',\n  PATHS: ['/', '/contacto', '/contact', '/aviso-legal'],\n  PREFER_GENERIC: true,                         // info@, contacto@… antes que direcciones personales\n  ALLOW_PRIVATE_SITES: false,                   // nunca leer direcciones internas (solo para pruebas)\n};\n// ══════════════════════════════════\n\n// ───────────────────────────── comunes ─────────────────────────────\nconst req = $input.first().json;\nconst h = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));\nconst body = req.body || {};\nconst reply = (status, data) => [{ json: { status, body: data } }];\n// Token de salida de la plataforma (Ajustes → Conexiones → Token de salida). Vacío = sin comprobar.\nif (CONFIG.TOKEN && (h.authorization || '') !== `Bearer ${CONFIG.TOKEN}`) return reply(401, { error: 'No autorizado' });\n// Prueba de conexión desde la plataforma: responder sin hacer nada\nif (h['x-connection-test'] === '1' || body.test === true) return reply(200, { ok: true, test: true });\nconst http = (opts) => this.helpers.httpRequest({ json: true, timeout: 20000, ...opts });\ntry {\n  const site = String(body.website || '').trim();\n  // Sin la clase URL (no existe en el entorno de los nodos Code): protocolo, host y puerto a mano\n  const m = site.match(/^(?:(https?):\\/\\/)?([A-Za-z0-9.-]+)(?::(\\d{1,5}))?(?:[\\/?#]|$)/i);\n  if (!m || (/^[a-z]+:\\/\\//i.test(site) && !/^https?:\\/\\//i.test(site))) return reply(200, { found: false, costUsd: 0, source: 'none' });\n  const host = m[2].toLowerCase();\n  const origin = `${(m[1] || 'https').toLowerCase()}://${host}${m[3] ? ':' + m[3] : ''}`;\n  const internal = host === 'localhost' || /^[\\d.]+$/.test(host) || host.includes(':') || /\\.(local|internal|lan)$/.test(host);\n  if (internal && !CONFIG.ALLOW_PRIVATE_SITES) return reply(200, { found: false, costUsd: 0, source: 'none', reason: 'dirección interna' });\n  const domain = host.replace(/^www\\./, '');\n  const GENERIC = /^(info|contacto|contact|hola|hello|admin|administracion|oficina|recepcion|clinica|reservas|citas|comercial|ventas|atencion|secretaria|despacho|consultas)[.@_-]?/i;\n  const JUNK = /(\\.(png|jpe?g|gif|svg|webp)$)|sentry|wixpress|example\\.|@2x|u00/i;\n  const emails = new Map();\n  let phone = null, read = 0, lastError = null;\n  for (const p of CONFIG.PATHS.slice(0, 5)) {\n    let html = '';\n    try {\n      const page = await http({ method: 'GET', url: origin + (p.startsWith('/') ? p : '/' + p), json: false, timeout: 8000, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; labs24k-enrich)' } });\n      html = (typeof page === 'string' ? page : (typeof Buffer !== 'undefined' && Buffer.isBuffer(page)) ? page.toString('utf8') : JSON.stringify(page || '')).slice(0, 400000);\n      read++;\n    } catch (e) { lastError = String((e && e.message) || e).slice(0, 200); continue; }\n    const text = html.replace(/&#64;|&commat;|\\s?\\[at\\]\\s?|\\s?\\(at\\)\\s?/gi, '@');\n    for (const m of text.matchAll(/(?:mailto:)?([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,24})/g)) {\n      const e = m[1].toLowerCase().replace(/^mailto:/, '');\n      if (!JUNK.test(e)) emails.set(e, (emails.get(e) || 0) + 1);\n    }\n    if (!phone) {\n      const tel = html.match(/href=[\"']tel:([+\\d\\s().-]{6,})[\"']/i) || text.match(/(?:\\+34[\\s.-]?)?[6789]\\d{2}[\\s.-]?\\d{2,3}[\\s.-]?\\d{2,3}[\\s.-]?\\d{0,3}/);\n      if (tel) phone = (tel[1] || tel[0]).trim().slice(0, 30);\n    }\n    if ([...emails.keys()].some((e) => e.endsWith('@' + domain) && GENERIC.test(e))) break;\n  }\n  const rank = (e) => (e.endsWith('@' + domain) ? 0 : 2) + (CONFIG.PREFER_GENERIC && GENERIC.test(e) ? 0 : 1);\n  const best = [...emails.keys()].sort((a, b) => rank(a) - rank(b) || emails.get(b) - emails.get(a))[0];\n  if (best) return reply(200, { found: true, email: best, phone, generic: GENERIC.test(best), source: 'web', costUsd: 0 });\n  if (CONFIG.HUNTER_API_KEY) {\n    const r = await http({ method: 'GET', url: `${CONFIG.HUNTER_URL}/v2/domain-search`, qs: { domain, limit: 10, api_key: CONFIG.HUNTER_API_KEY } });\n    const list = (r.data && r.data.emails) || [];\n    const generic = list.find((e) => e.type === 'generic' || GENERIC.test(e.value || ''));\n    const pick = (CONFIG.PREFER_GENERIC && generic) || list.sort((a, b) => (b.confidence || 0) - (a.confidence || 0))[0];\n    if (pick) {\n      const contact = [pick.first_name, pick.last_name].filter(Boolean).join(' ') || undefined;\n      return reply(200, { found: true, email: pick.value, contact, phone: phone || pick.phone_number || null, generic: pick === generic, source: 'hunter', costUsd: 0.01 });\n    }\n  }\n  return reply(200, { found: !!phone, phone, source: phone ? 'web' : 'none', pagesRead: read, error: lastError, costUsd: 0 });\n} catch (e) {\n  const detail = e?.response?.body ?? e?.description ?? e?.message ?? String(e);\n  return reply(502, { error: 'Error del proveedor', detail: typeof detail === 'string' ? detail.slice(0, 500) : detail });\n}"
+      }
+    },
+    {
+      "id": "c5e42b2a-e992-5c0b-8490-592109f5099d",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "e6087e30-557c-5522-bcc1-341e725a3115",
+      "name": "Instrucciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 200,
+        "content": "## labs24k · Enriquecimiento en cascada (web → Hunter)\nEnriquecimiento en cascada. 1) Lee la web de la empresa (inicio, contacto y aviso legal) y saca el email y el teléfono publicados, prefiriendo direcciones genéricas (info@, contacto@), que son las que se pueden usar en España. 2) Si no hay, prueba Hunter. Sin coste en el primer paso.\n\n1. Edita el bloque **CONFIG** del nodo «Procesar».\n2. Activa el flujo y copia la *Production URL* del Webhook.\n3. Pégala en la plataforma (Ajustes → Conexiones) y pulsa **Probar**."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Procesar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "id": "764287adbab15c6a",
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

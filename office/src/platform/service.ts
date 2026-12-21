@@ -450,6 +450,23 @@ export class Platform {
     });
   }
 
+  /** Clave pública del formulario de captación del espacio (se crea la primera vez). */
+  async publicFormKey(ctx: AccessContext): Promise<string> {
+    const cur = await this.store.read((d) => d.workspaces.find((x) => x.id === ctx.workspace.id)?.publicKey ?? null);
+    if (cur) return cur;
+    return this.store.mutate((d) => {
+      const w = d.workspaces.find((x) => x.id === ctx.workspace.id)!;
+      w.publicKey ??= `f${newToken(12).replace(/[^A-Za-z0-9]/g, "").slice(0, 16)}`;
+      return w.publicKey;
+    });
+  }
+
+  /** Espacio dueño de un formulario público (solo espacios reales y activos). */
+  async workspaceByPublicKey(key: string): Promise<Workspace | null> {
+    if (!/^f[A-Za-z0-9]{8,40}$/.test(key)) return null;
+    return this.store.read((d) => d.workspaces.find((x) => x.publicKey === key) ?? null);
+  }
+
   /** Comprueba el secreto de webhook de un espacio (tiempo constante). */
   async verifyWebhook(workspaceId: string, secret: string | null): Promise<Workspace | null> {
     const w = await this.store.read((d) => d.workspaces.find((x) => x.id === workspaceId) ?? null);

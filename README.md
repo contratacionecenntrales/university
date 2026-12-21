@@ -27,6 +27,7 @@ marketing/auditorías y oficinas virtuales.
   `cp .env.prod.example .env` → rellenar → `docker compose up -d --build`.
 - **Campaña Asturias** (oficinas virtuales con IA, «solo te paso los interesados»): [`docs/CAMPANA-ASTURIAS.md`](docs/CAMPANA-ASTURIAS.md).
 - **Campaña España** (cualquier comunidad y sector, reglas legales por país, bandidos multibrazo y puntuación que aprende): [`docs/CAMPANA-ESPANA.md`](docs/CAMPANA-ESPANA.md).
+- **Fase 2 · Captación sin email en frío** (páginas por sector y ciudad, formulario con consentimiento, referidos, enriquecimiento en cascada y coste por interesado por motor): [`docs/FASE-2-CAPTACION.md`](docs/FASE-2-CAPTACION.md).
 - **Integración continua**: `.github/workflows/ci.yml` (Python, tipos, unitarias con PostgreSQL, build,
   integración y navegador, imágenes Docker; plantillas de n8n con n8n real bajo demanda).
 - **Plantillas de n8n por canal** (email, leads, enriquecimiento, calendario, voz y eventos de vuelta):
