@@ -8,6 +8,7 @@ if (process.env.SKIP_BOOT !== "1") {
   const tick = () => {
     runBillingNotices(getPlatform()).catch((e) => console.error("[plataforma] avisos de facturación", e));
     runReportEmails(getPlatform(), getEngines()).catch((e) => console.error("[plataforma] informes semanales", e));
+    getEngines().refreshNetwork().catch((e) => console.error("[plataforma] red entre empresas", e));
   };
   setTimeout(tick, 60_000).unref();
   setInterval(tick, 3_600_000).unref();

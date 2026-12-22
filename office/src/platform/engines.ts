@@ -3,6 +3,7 @@
 import { buildWorkspaceConnectors, type WorkspaceCredentials } from "@/connectors";
 import { adapterForWorkspace, PostgresAdapter } from "@/db/adapters";
 import { Engine } from "@/orchestrator/engine";
+import { aggregate, type Contribution, type NetworkInsights } from "@/orchestrator/network";
 import { usage } from "@/orchestrator/usage";
 
 import { PLANS, workspaceUsable } from "./plans";
@@ -137,6 +138,18 @@ export class EngineRegistry {
     if (!e || !leadIds.length) return;
     const ids = new Set(leadIds);
     await e.engine.store.mutate((d) => { const now = new Date().toISOString(); for (const l of d.leads) if (l.handoff && ids.has(l.id)) l.handoff.notifiedAt = now; });
+  }
+
+  /** Red anónima: junta las aportaciones de los espacios reales que comparten y reparte el agregado a todos.
+   * Solo se publican celdas con al menos K_MIN empresas distintas. */
+  async refreshNetwork(now = new Date()): Promise<NetworkInsights> {
+    const list = await this.platform.store.read((d) => d.workspaces.filter((w) => w.kind === "live" && workspaceUsable(w).ok));
+    const engines: Engine[] = [];
+    for (const ws of list) { try { engines.push(await this.get(ws)); } catch { /* un espacio caído no frena la red */ } }
+    const contribs = (await Promise.all(engines.map((e) => e.networkContribution().catch(() => null)))).filter((c): c is Contribution => c !== null);
+    const n = aggregate(contribs, now.toISOString());
+    for (const e of engines) await e.setNetwork(n).catch((err) => console.error("[plataforma] red", err));
+    return n;
   }
 
   /** Para pruebas y la consola: espacios cargados en memoria. */

@@ -42,6 +42,9 @@ export function BusinessModal({ open, onClose, snap }: { open: boolean; onClose:
   return (
     <Modal open={open} onClose={onClose} title="💰 Negocio · modelo de dinero" wide>
       <div className="space-y-5">
+        <GoalsSection snap={snap} />
+        <NetworkSection snap={snap} />
+
         <section className="rounded-xl border border-learning/40 bg-learning/10 p-4" data-bottleneck={e.bottleneck.constraint}>
           <div className="text-[11px] font-semibold uppercase tracking-wider text-learning">Cuello de botella · arregla solo esto</div>
           <h3 className="mt-1 text-lg font-semibold">{e.bottleneck.title}</h3>
@@ -117,6 +120,7 @@ export function BusinessModal({ open, onClose, snap }: { open: boolean; onClose:
             <Stat value={String(m.inbound)} label="Leads entrantes" hint="lead magnet" />
           </div>
           {atRisk.length > 0 && <p className="mt-2 text-xs text-paused">En riesgo: {atRisk.map((x) => `${x.company} (${x.health})`).join(", ")}</p>}
+          <RetentionPanel snap={snap} />
         </section>
 
         {e.offerTest && (
@@ -227,6 +231,142 @@ function EnginesSection({ snap }: { snap: LiveSnapshot }) {
       <button className="mt-2 rounded-lg border border-line px-3 py-1 text-xs hover:border-accent disabled:opacity-60" disabled={saving} onClick={() => void save()}>
         {saving ? "Guardando…" : "Guardar gasto mensual"}
       </button>
+    </section>
+  );
+}
+
+const LOG_ICON: Record<string, string> = { auto: "⚙️", ask: "❓", report: "📈", stop: "🛑", human: "👤" };
+
+/** Fase 3 · Director con objetivos: meta semanal, límites, ritmo, días sin intervenir, diario y parada de emergencia. */
+function GoalsSection({ snap }: { snap: LiveSnapshot }) {
+  const g = snap.policy.goals;
+  const st = snap.goals;
+  const [form, setForm] = useState({ per: String(g.interestedPerWeek), cost: String(g.maxCostPerInterestedEur), min: String(g.minDailySendCap), max: String(g.maxDailySendCap) });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const run = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await fn(); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } };
+  const save = (enabled: boolean) => run(() => api("/api/policy", "PATCH", { goals: {
+    enabled, interestedPerWeek: Math.max(1, Number(form.per) || 1), maxCostPerInterestedEur: Math.max(1, Number(form.cost) || 1),
+    minDailySendCap: Math.max(0, Number(form.min) || 0), maxDailySendCap: Math.max(1, Number(form.max) || 1) } }));
+  const stopped = snap.agents.some((a) => a.pausedReason === "Parada de emergencia");
+  const num = (k: keyof typeof form, label: string, suffix: string) => (
+    <label className="text-xs text-muted">{label}
+      <div className="mt-0.5 flex items-center gap-1"><input aria-label={label} inputMode="numeric" className="w-20 rounded border border-line bg-panel-2 px-2 py-1 text-sm text-fg"
+        value={form[k]} onChange={(ev) => setForm({ ...form, [k]: ev.target.value.replace(/[^\d]/g, "") })} />{suffix}</div>
+    </label>
+  );
+  const pace = Math.min(100, st.pacePct);
+  return (
+    <section className="rounded-xl border border-accent/40 bg-accent/5 p-4" data-testid="goals">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold">🎯 Objetivo y piloto automático</h3>
+        <Chip>{st.enabled ? "Director activo" : "Director apagado"}</Chip>
+        <span className="ml-auto text-xs text-muted" data-testid="days-without-human">Días sin que intervengas: <b className={st.daysWithoutHuman >= 7 ? "text-working" : "text-fg"}>{st.daysWithoutHuman}</b> / 7</span>
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        <div>
+          <div className="text-2xl font-semibold tabular-nums">{st.last7} <span className="text-sm text-muted">/ {st.goal} interesados en 7 días</span></div>
+          <div className="mt-1 h-2 rounded-full bg-line"><div className={`h-2 rounded-full ${st.pacePct >= 100 ? "bg-working" : st.pacePct >= 80 ? "bg-needs" : "bg-paused"}`} style={{ width: `${pace}%` }} /></div>
+          <div className="mt-1 text-xs text-muted">Ritmo {st.pacePct} % · cuota diaria {st.dailySendCap}</div>
+        </div>
+        <div className="text-sm">
+          <div className="tabular-nums">{st.costPerInterested !== null ? eur(st.costPerInterested) : "—"} <span className="text-xs text-muted">por interesado (máx. {eur(st.maxCostPerInterestedEur)})</span></div>
+          <div className="text-xs text-muted">Gasto semanal declarado: {eur(st.weeklySpendEur)}</div>
+        </div>
+        <div className="flex flex-wrap items-start gap-2">
+          {stopped
+            ? <button className="rounded-lg border border-working px-3 py-1.5 text-sm" disabled={busy} onClick={() => void run(() => api("/api/engine", "POST", { action: "resume_all" }))}>▶ Reanudar todo</button>
+            : <button className="rounded-lg bg-paused px-3 py-1.5 text-sm font-semibold text-white" disabled={busy} onClick={() => void run(() => api("/api/engine", "POST", { action: "emergency_stop" }))}>🛑 Parada de emergencia</button>}
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        {num("per", "Interesados por semana", "")}
+        {num("cost", "Máx. € por interesado", "€")}
+        {num("min", "Envíos/día mínimo", "")}
+        {num("max", "Envíos/día máximo", "")}
+        <button className="rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-60" disabled={busy} onClick={() => void save(true)}>{st.enabled ? "Guardar objetivo" : "Activar director"}</button>
+        {st.enabled && <button className="rounded-lg border border-line px-3 py-1.5 text-sm" disabled={busy} onClick={() => void save(false)}>Apagar</button>}
+      </div>
+      <p className="mt-2 text-xs text-muted">Cada día compara el ritmo con el objetivo. Solo, y dentro de esos límites, sube o baja la cuota de envíos y propone apagar fuentes que no responden. Lo que mueve dinero te lo pregunta siempre.</p>
+      {err && <p className="mt-1 text-xs text-paused" role="alert">{err}</p>}
+      {st.log.length > 0 && (
+        <ul className="mt-3 max-h-48 space-y-1 overflow-y-auto rounded-lg border border-line bg-panel p-2 text-xs" data-testid="director-log">
+          {st.log.map((l, i) => <li key={`${l.at}-${i}`}><span className="text-muted">{new Date(l.at).toLocaleDateString("es-ES")} {LOG_ICON[l.kind]}</span> {l.text}</li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+const RESULTS: Record<"success_call" | "upsell", { id: "done" | "sold" | "declined" | "no_answer"; label: string }[]> = {
+  success_call: [{ id: "done", label: "Hecha" }, { id: "no_answer", label: "No contesta" }],
+  upsell: [{ id: "sold", label: "Vendida" }, { id: "declined", label: "No quiere" }, { id: "no_answer", label: "No contesta" }],
+};
+
+/** Fase 3 · riesgo de baja con motivos (antes de que ocurra) y tareas de llamada de éxito / ampliación. */
+function RetentionPanel({ snap }: { snap: LiveSnapshot }) {
+  const r = snap.retention;
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const done = async (clientId: string, taskId: string, result: string) => {
+    setBusy(taskId); setErr(null);
+    try { await api(`/api/clients/${encodeURIComponent(clientId)}/task`, "POST", { taskId, result }); }
+    catch (x) { setErr((x as Error).message); } finally { setBusy(null); }
+  };
+  return (
+    <div className="mt-3 space-y-2" data-testid="retention">
+      {r.atRisk.length > 0 && (
+        <ul className="space-y-1 text-xs">
+          {r.atRisk.map((x) => <li key={x.id}><b className={x.score >= 60 ? "text-paused" : "text-needs"}>Riesgo {x.score}</b> · {x.company}: {x.reasons.join(" · ") || `salud ${x.health}`}</li>)}
+        </ul>
+      )}
+      {r.tasks.length > 0 && (
+        <ul className="space-y-1.5" data-testid="client-tasks">
+          {r.tasks.map(({ clientId, company, task }) => (
+            <li key={task.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel p-2 text-sm">
+              <span>{task.kind === "upsell" ? "💡 Ampliar" : "📞 Llamada de éxito"} · <b>{company}</b></span>
+              <span className="text-xs text-muted">{task.reason}</span>
+              <span className="ml-auto flex gap-1">{RESULTS[task.kind].map((o) => (
+                <button key={o.id} className="rounded border border-line px-2 py-0.5 text-xs disabled:opacity-50" disabled={busy === task.id} onClick={() => void done(clientId, task.id, o.id)}>{o.label}</button>
+              ))}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!r.signalsConnected && snap.mode === "live" && (
+        <p className="text-xs text-muted">Conecta las señales de tus clientes (uso, NPS, pagos fallidos, incidencias) con el webhook de eventos <code>type: &quot;signal&quot;</code> para detectar bajas antes de que ocurran. Sin señales, solo se usa el encaje y lo que apuntes.</p>
+      )}
+      {err && <p className="text-xs text-paused" role="alert">{err}</p>}
+    </div>
+  );
+}
+
+/** Fase 3 · lo que funciona en otras empresas de tus sectores (anónimo, mínimo 3 empresas por dato). */
+function NetworkSection({ snap }: { snap: LiveSnapshot }) {
+  const n = snap.network;
+  const pol = snap.policy.network;
+  const [busy, setBusy] = useState(false);
+  const toggle = async (k: "share" | "use") => { setBusy(true); try { await api("/api/policy", "PATCH", { network: { [k]: !pol[k] } }); } finally { setBusy(false); } };
+  const sectors = Object.entries(n?.sectors ?? {}).slice(0, 6);
+  return (
+    <section data-testid="network">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold">🌐 Lo que funciona en otras empresas</h3>
+        <span className="text-xs text-muted">{n ? `${n.contributors} empresas aportan · actualizado ${new Date(n.updatedAt).toLocaleDateString("es-ES")}` : "Aún sin datos de la red"}</span>
+        <label className="ml-auto flex items-center gap-1 text-xs"><input type="checkbox" checked={pol.share} disabled={busy} onChange={() => void toggle("share")} /> Aportar mis cifras (anónimas)</label>
+        <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={pol.use} disabled={busy} onChange={() => void toggle("use")} /> Usar la red</label>
+      </div>
+      {sectors.length ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {sectors.map(([sector, s]) => (
+            <div key={sector} className="rounded-lg border border-line bg-panel p-2 text-xs">
+              <b className="text-sm">{sector}</b>
+              {s.angles.slice(0, 3).map((a) => <div key={a.family}>✉ {a.label}: <b>{(a.replyRate * 100).toFixed(1)} %</b> de respuesta <span className="text-muted">({a.companies} empresas)</span></div>)}
+              {s.techniques.slice(0, 2).map((t) => <div key={t.id}>📞 {t.label}: <b>{Math.round(t.yesRate * 100)} %</b> de «sí» <span className="text-muted">(×{t.lift.toFixed(1)})</span></div>)}
+            </div>
+          ))}
+        </div>
+      ) : <p className="text-xs text-muted">Solo se muestra un dato cuando lo respaldan al menos 3 empresas distintas. Nunca se comparten nombres, emails ni textos: solo contadores por sector.</p>}
     </section>
   );
 }

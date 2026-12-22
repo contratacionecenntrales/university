@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import type { HandoffItem, HandoffStatus } from "@/domain/types";
+import { type CallAnalysis, type CallOutcome, MIN_CALLS, OBJECTIONS, TECHNIQUES } from "@/orchestrator/calls";
 import { api, type LiveSnapshot } from "@/hooks/useOffice";
 
 import { Button, Chip, inputCls, Modal, timeAgo } from "./ui";
@@ -35,6 +36,7 @@ export function HandoffModal({ open, onClose, snap, focus }: { open: boolean; on
               <Button variant={filter === "all" ? "primary" : "default"} onClick={() => setFilter("all")}>Todos</Button>
             </span>
           </div>
+          <CallInsights snap={snap} />
           {!items.length && <p className="text-sm text-muted">No hay interesados en esta vista. Te avisaremos (aquí, en Jarvis y por email) en cuanto entre el siguiente.</p>}
           <ul className="space-y-3" data-testid="handoff-list">
             {items.map((h) => <HandoffCard key={h.leadId} h={h} initiallyOpen={focus === h.leadId || items.length === 1} />)}
@@ -107,10 +109,72 @@ function HandoffCard({ h, initiallyOpen }: { h: HandoffItem; initiallyOpen: bool
             </div>
             {err && <p className="text-xs text-paused" role="alert">{err}</p>}
           </div>
+          <CallBox h={h} />
           {h.status === "won" && h.referralCode && <ReferralLink code={h.referralCode} company={h.company} />}
         </div>
       )}
     </li>
+  );
+}
+
+/** Qué técnicas preceden a un «sí» en tus llamadas, por sector (con al menos MIN_CALLS llamadas). */
+function CallInsights({ snap }: { snap: LiveSnapshot }) {
+  const rows = snap.callInsights.filter((s) => s.calls >= MIN_CALLS).slice(0, 4);
+  if (!rows.length) return null;
+  return (
+    <div className="rounded-xl border border-accent/30 bg-accent/5 p-3 text-xs" data-testid="call-insights">
+      <p className="mb-1 text-[11px] font-semibold uppercase text-muted">Lo que precede a un «sí» en tus llamadas</p>
+      {rows.map((s) => (
+        <p key={s.sector}><b>{s.sector}</b> ({s.calls} llamadas, {Math.round(s.positiveRate * 100)} % positivas): {s.techniques.filter((t) => t.uses >= 3).slice(0, 3).map((t) => `${t.label} ×${t.lift.toFixed(1)}`).join(" · ") || "aún sin patrón claro"}
+          {s.objections[0] && <span className="text-muted"> · objeción nº 1: {s.objections[0].label}</span>}</p>
+      ))}
+    </div>
+  );
+}
+
+const OUTCOMES: { id: CallOutcome; label: string }[] = [
+  { id: "visit", label: "Visita" }, { id: "won", label: "Ganado" }, { id: "interested", label: "Interesado" },
+  { id: "later", label: "Más adelante" }, { id: "no", label: "No" }, { id: "no_answer", label: "No contesta" },
+];
+const TECH_LABEL: Record<string, string> = Object.fromEntries(TECHNIQUES.map((t) => [t.id, t.label]));
+const OBJ_LABEL: Record<string, string> = Object.fromEntries(OBJECTIONS.map((o) => [o.id, o.label]));
+
+/** Registrar una llamada (transcripción o notas): se analiza y alimenta el guion del sector. */
+function CallBox({ h }: { h: HandoffItem }) {
+  const [text, setText] = useState("");
+  const [outcome, setOutcome] = useState<CallOutcome>("visit");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [last, setLast] = useState<CallAnalysis | null>(null);
+  const send = async () => {
+    setBusy(true); setErr(null);
+    try { const r = await api<{ analysis: CallAnalysis }>(`/api/handoff/${encodeURIComponent(h.leadId)}/call`, "POST", { outcome, transcript: text }); setLast(r.analysis); setText(""); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="space-y-2 rounded-xl border border-accent/30 bg-panel p-3" data-testid="call-box">
+      <p className="text-xs font-semibold uppercase text-muted">📞 Registrar llamada · aprende qué frases llevan al «sí»</p>
+      <textarea aria-label={`Transcripción de la llamada con ${h.company}`} className={`${inputCls} h-24`} maxLength={20000} value={text} onChange={(e) => setText(e.target.value)}
+        placeholder={"Pega la transcripción o tus notas. Mejor con hablantes:\nYo: ¿Cuántas llamadas pierdes a la semana?\nCliente: Unas diez…"} />
+      <div className="flex flex-wrap items-center gap-2">
+        <select aria-label="Resultado de la llamada" className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-sm" value={outcome} onChange={(e) => setOutcome(e.target.value as CallOutcome)}>
+          {OUTCOMES.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+        </select>
+        <Button variant="primary" disabled={busy || !text.trim()} onClick={() => void send()}>Analizar y guardar</Button>
+        {err && <span className="text-xs text-paused" role="alert">{err}</span>}
+      </div>
+      {last && (
+        <p className="text-xs" data-testid="call-analysis">
+          {last.techniques.length ? <>Técnicas: <b>{last.techniques.map((t) => TECH_LABEL[t]).join(" · ")}</b>. </> : "Sin técnicas reconocidas. "}
+          {last.objections.length > 0 && <>Objeciones: {last.objections.map((o) => OBJ_LABEL[o]).join(" · ")}. </>}
+          {last.talkRatioPct !== null && <>Hablaste el {last.talkRatioPct} %. </>}
+          {last.nextStep && <>Siguiente paso: «{last.nextStep}».</>}
+        </p>
+      )}
+      {h.calls.length > 0 && (
+        <ul className="space-y-0.5 text-xs text-muted">{h.calls.map((c) => <li key={c.at}>{timeAgo(c.at)} · {OUTCOMES.find((o) => o.id === c.outcome)?.label}{c.techniques.length ? ` · ${c.techniques.map((t) => TECH_LABEL[t]).join(", ")}` : ""}</li>)}</ul>
+      )}
+    </div>
   );
 }
 

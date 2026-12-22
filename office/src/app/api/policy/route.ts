@@ -19,6 +19,14 @@ const Patch = z.object({
   maxActiveLeads: z.number().int().min(100).max(1_000_000).optional(),
   simTicksPerDay: z.number().int().min(10).max(100000).optional(),
   handoff: z.object({ enabled: z.boolean().optional() }).strict().optional(),
+  network: z.object({ share: z.boolean().optional(), use: z.boolean().optional() }).strict().optional(),
+  goals: z.object({
+    enabled: z.boolean().optional(),
+    interestedPerWeek: z.number().int().min(1).max(10_000).optional(),
+    maxCostPerInterestedEur: z.number().min(1).max(100_000).optional(),
+    minDailySendCap: z.number().int().min(0).max(100_000).optional(),
+    maxDailySendCap: z.number().int().min(1).max(100_000).optional(),
+  }).strict().optional(),
   acquisition: z.object({
     monthlySpendEur: z.object(Object.fromEntries(["frio", "contenido", "referido", "anuncios"].map((k) => [k, z.number().min(0).max(10_000_000).optional()]))).strict().optional(),
   }).strict().optional(),

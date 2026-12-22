@@ -110,6 +110,10 @@ function execute(d: OfficeData, action: DecisionAction, dec: Decision, now: stri
     case "set_tick_ms":
       d.policy.tickMs = Math.max(250, action.tickMs);
       return;
+    case "set_engine_spend": {
+      d.policy.acquisition.monthlySpendEur = { ...d.policy.acquisition.monthlySpendEur, [action.engine]: Math.max(0, action.monthlyEur) };
+      return;
+    }
     case "set_source_active": {
       const s = d.sources.find((x) => x.id === action.sourceId);
       if (s) s.active = action.active;

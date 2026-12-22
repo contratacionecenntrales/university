@@ -177,6 +177,7 @@ export type DecisionAction =
   | { type: "set_capacity"; agentId: string; capacity: number }
   | { type: "save_client"; clientId: string }
   | { type: "select_offer_variant"; variantId: string }
+  | { type: "set_engine_spend"; engine: import("@/orchestrator/attribution").AcqEngine; monthlyEur: number }
   /** Crear EN PAUSA en Meta una campaña auditada (spec sellado por hash). Lo ejecuta el motor tras la aprobación humana. */
   | { type: "meta_ads_create"; spec: Record<string, unknown>; specHash: string };
 
@@ -284,6 +285,10 @@ export interface AutonomyPolicy {
   compliance: { country: string; coldEmailAck: Record<string, { by: string; at: string }> };
   /** Captación: gasto mensual declarado por motor (anuncios, datos, herramientas) para el coste por interesado. */
   acquisition: { monthlySpendEur: Partial<Record<import("@/orchestrator/attribution").AcqEngine, number>> };
+  /** Red anónima entre empresas: aportar mis cifras agregadas y usar las de la red. */
+  network: { share: boolean; use: boolean };
+  /** Director con objetivos (fase 3): meta semanal de interesados y límites para actuar solo. */
+  goals: import("@/orchestrator/goals").Goals;
   growth: {
     /** Lead magnet: la auditoría gratuita genera leads inbound (ya interesados). */
     leadMagnet: boolean;
@@ -363,6 +368,14 @@ export interface ClientRecord {
   daysActive: number;
   /** Encaje con el cliente ideal al cerrar (score del lead): los de peor encaje se van antes. */
   fitScore: number;
+  /** Fase 3 · señales reales (webhook), historial diario de salud y tareas para una persona. */
+  signals?: import("@/orchestrator/retention").ClientSignal[];
+  healthHistory?: number[];
+  tasks?: import("@/orchestrator/retention").ClientTask[];
+  nps?: number | null;
+  usagePct?: number;
+  upsellOfferedAt?: string | null;
+  upsells?: string[];
 }
 
 /** Estadísticas por fuente o por sector (no se pierden al archivar). */
@@ -409,7 +422,9 @@ export interface WeeklyReport {
 }
 
 /** Cambio parcial de política (los objetos anidados también admiten parciales). */
-export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics" | "growth" | "handoff" | "compliance" | "acquisition">> & {
+export type PolicyPatch = Partial<Omit<AutonomyPolicy, "thresholds" | "timing" | "economics" | "growth" | "handoff" | "compliance" | "acquisition" | "goals" | "network">> & {
+  goals?: Partial<AutonomyPolicy["goals"]>;
+  network?: Partial<AutonomyPolicy["network"]>;
   handoff?: Partial<AutonomyPolicy["handoff"]>;
   acquisition?: Partial<AutonomyPolicy["acquisition"]>;
   growth?: Partial<AutonomyPolicy["growth"]>;
@@ -446,6 +461,8 @@ export interface Counters {
   costTodayUsd: number;
   tokensToday: number;
   costTotalUsd: number;
+  /** Interesados reales acumulados (respuesta con interés, formulario, llamada o entrega). */
+  interested?: number;
 }
 
 // ------------------------------------------------------------------ Jarvis
@@ -532,6 +549,12 @@ export interface OfficeData {
   campaign?: import("@/campaigns/asturias").Campaign | null;
   /** Puntuación que aprende de los resultados reales (regresión logística en línea). */
   learning?: import("@/lib/learner").LearningModel;
+  /** Lo que funciona en otras empresas (agregado anónimo que reparte la plataforma). */
+  network?: import("@/orchestrator/network").NetworkInsights;
+  /** Llamadas registradas y analizadas (fase 3). */
+  calls?: import("@/orchestrator/calls").CallLog[];
+  /** Diario y contadores del director con objetivos. */
+  director?: import("@/orchestrator/goals").DirectorState;
 }
 
 export interface GlobalMetrics {
@@ -567,6 +590,14 @@ export interface OfficeSnapshot {
   /** Bandeja de interesados entregados a una persona (con su ficha de visita). */
   handoff: HandoffItem[];
   campaign: { id: string; name: string; region: string; sectors: number; municipalities: number; signatureSet: boolean } | null;
+  /** Red anónima: lo que funciona en otras empresas de tus sectores. */
+  network: import("@/orchestrator/network").NetworkInsights | null;
+  /** Riesgo de baja con motivos y tareas de retención / ampliación. */
+  retention: import("@/orchestrator/retention").RetentionView;
+  /** Qué técnicas preceden a un «sí» por sector (análisis de llamadas). */
+  callInsights: import("@/orchestrator/calls").SectorInsight[];
+  /** Director con objetivos: ritmo, coste, días sin intervenir y su diario. */
+  goals: import("@/orchestrator/goals").GoalStatus;
 }
 
 export interface HandoffItem extends Handoff {
@@ -578,6 +609,8 @@ export interface HandoffItem extends Handoff {
   phone: string | null;
   email: string | null;
   website: string | null;
+  /** Llamadas registradas a este interesado (la última primero). */
+  calls: { at: string; outcome: import("@/orchestrator/calls").CallOutcome; techniques: string[]; objections: string[]; nextStep: string | null }[];
   /** Clientes ganados: código para su enlace de recomendación. */
   referralCode: string | null;
   /** Vino por el formulario o por un referido (consentimiento registrado). */

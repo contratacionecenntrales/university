@@ -238,6 +238,8 @@ export function defaultPolicy(): AutonomyPolicy {
     handoff: { enabled: false },
     compliance: { country: "ES", coldEmailAck: {} },
     acquisition: { monthlySpendEur: {} },
+    network: { share: true, use: true },
+    goals: { enabled: false, interestedPerWeek: 10, maxCostPerInterestedEur: 60, minDailySendCap: 20, maxDailySendCap: 150 },
     growth: { leadMagnet: true, inboundPerDay: 6, depositEur: 0, annualOffer: true, testimonials: true, offerTesting: true },
   };
 }

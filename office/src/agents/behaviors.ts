@@ -6,6 +6,8 @@ import type { AgentKind, Experiment, Lead, Variant } from "@/domain/types";
 import { OFFERS } from "@/domain/offers";
 import { probBest, thompsonPick } from "@/lib/bandit";
 import { blendScore } from "@/lib/learner";
+import { markInterested } from "@/orchestrator/goals";
+import { networkPrior } from "@/orchestrator/network";
 import { createRng, fakeCompany, fakeContact, SECTOR_AFFINITY, slug, uid } from "@/lib/sim";
 import { addUpsell, closeDeal, pickOfferVariant, revenuePerOffer } from "@/orchestrator/money";
 import { track } from "@/orchestrator/usage";
@@ -298,7 +300,7 @@ const archivist: Behavior = async (ctx, id) => {
       lead.metadata.replied = true;
       // Modo «llamas tú»: quien pide la auditoría ya es un interesado listo
       if (ctx.d.policy.handoff?.enabled) { lead.metadata.readyForHandoff = true; lead.metadata.intentReason = "Pidió la auditoría gratuita por el formulario"; }
-      else lead.metadata.readyToBook = true;
+      else { lead.metadata.readyToBook = true; markInterested(ctx.d, lead, ctx.now); }
       lead.metadata.repliedTick = ctx.tick;
       lead.metadata.repliedAt = ctx.now;
       moveLead(ctx, lead, "replied", id, "solicitó la auditoría gratuita");
@@ -417,7 +419,8 @@ const sequencer: Behavior = async (ctx, id) => {
       // Un seguimiento mantiene la variante con la que se abrió la conversación (si no, el A/B se contamina).
       const original = lead.variantId ? findVariant(ctx, lead.variantId) : undefined;
       // Bandido (Thompson): cada primer envío va a la variante que gana en una muestra de su tasa de respuesta
-      const variant = isFollow && original ? original : thompsonPick(variants, ctx.rng);
+      // Con la red: lo que responde en otras empresas del sector sirve de punto de partida (prior)
+      const variant = isFollow && original ? original : thompsonPick(variants, ctx.rng, (v) => networkPrior(ctx.d, v.angle, lead.sector));
       const source = ctx.d.sources.find((s) => s.id === lead.source);
       const camp = ctx.d.campaign;
       // Con campaña: el asunto del primer email es el de la variante A/B y el cuerpo, el del paso de la secuencia
@@ -546,6 +549,7 @@ export function registerReply(ctx: TickCtx, lead: Lead, positive: boolean, text?
   lead.metadata.replied = true;
   lead.metadata.positive = positive;
   learnOutcome(ctx, lead, positive ? 1 : 0);
+  if (positive && !ctx.d.policy.handoff?.enabled) markInterested(ctx.d, lead, ctx.now);
   if (positive) { lead.metadata.repliedTick = ctx.tick; lead.metadata.repliedAt = ctx.now; }
   emit(ctx, { agentId: "sequencer", type: "reply", message: `Respuesta de ${lead.company} (${positive ? "interesado" : "no interesado"})`,
     payload: { leadId: lead.id, variantId: lead.variantId, positive } });
@@ -735,7 +739,7 @@ export function applyCallOutcome(ctx: TickCtx, lead: Lead, outcome: string, obje
   countFunnel(ctx.d, lead, "contacted");
   if (outcome === "queued") { lead.metadata.callQueued = true; return; }
   delete lead.metadata.callQueued;
-  if (outcome === "interested") lead.metadata.readyToBook = true;
+  if (outcome === "interested") { lead.metadata.readyToBook = true; markInterested(ctx.d, lead, ctx.now); }
   else if (outcome === "objection") lead.metadata.objection = objection ?? "Objeción sin detalle";
   else if (outcome === "not_interested") moveLead(ctx, lead, "lost", "caller", "no interesado en llamada");
   else if (outcome === "do_not_call") { suppress(ctx, lead.phone); suppress(ctx, lead.email); moveLead(ctx, lead, "unsubscribed", "caller", "pidió no ser llamado"); }

@@ -8,6 +8,9 @@ import { agent, charge, countFunnel, did, emit, fail, moveLead, queue, release, 
 import { track } from "@/orchestrator/usage";
 import { uid } from "@/lib/sim";
 import { ensureReferralCode } from "@/orchestrator/referral";
+import { markInterested } from "@/orchestrator/goals";
+import { provenTechniques } from "@/orchestrator/calls";
+import { networkTechniques } from "@/orchestrator/network";
 
 import { IntentClassification, LeadHook, ReplyAnswer, VisitBriefOut } from "./schemas";
 
@@ -216,6 +219,12 @@ export const handoffAgent: Behavior = async (ctx, id) => {
         charge(ctx, id, r);
         brief = { ...r.output, bestTime: r.output.bestTime ?? (typeof lead.metadata.bestTime === "string" ? lead.metadata.bestTime : null) };
       }
+      // Lo que ya ha funcionado en llamadas reales de este sector va primero en el guion
+      const proven = provenTechniques(ctx.d, lead.sector);
+      const fromNet = proven.length ? [] : networkTechniques(ctx.d, lead.sector);
+      const tips = [...proven.map((t) => `✅ Probado en tus llamadas de ${lead.sector}: ${t.label}${t.example ? ` («${t.example}»)` : ""}`),
+        ...fromNet.map((t) => `🌐 Funciona en otras empresas de ${lead.sector}: ${t.label} (${Math.round(t.yesRate * 100)} % de «sí»)`)];
+      if (tips.length) brief = { ...brief, callScript: [...tips, ...brief.callScript].slice(0, 10) };
       const h: Handoff = {
         status: "ready", readyAt: ctx.now, updatedAt: ctx.now,
         intent: { category: "listo", reason: String(lead.metadata.intentReason ?? "Interés real"), signals: String(lead.metadata.intentSignals ?? "").split(" · ").filter(Boolean) },
@@ -223,6 +232,7 @@ export const handoffAgent: Behavior = async (ctx, id) => {
         brief, visitAt: null, notifiedAt: null, notes: [],
       };
       lead.handoff = h;
+      markInterested(ctx.d, lead, ctx.now);
       delete lead.metadata.readyForHandoff;
       lead.updatedAt = ctx.now;
       lead.history.push({ at: ctx.now, agentId: id, action: "entregado", detail: "interesado listo: pasa a una persona" });

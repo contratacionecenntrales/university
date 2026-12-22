@@ -3,6 +3,8 @@ import { RISK_ORDER, type LeadStage } from "@/domain/types";
 
 import { dayKey, emit, resumeAgent, type TickCtx } from "./context";
 import { resolveDecision } from "./decisions";
+import { runGoalDirector } from "./goals";
+import { runRetention } from "./retention";
 import { onNewDay } from "./growth";
 import { usage } from "./usage";
 import { uid } from "@/lib/sim";
@@ -34,6 +36,8 @@ export function runAutonomy(ctx: TickCtx): void {
     for (const k of Object.keys(d.counters.cooldowns)) if (k.startsWith("budget-")) delete d.counters.cooldowns[k];
     emit(ctx, { agentId: "director", type: "system", message: `Nuevo día (${today}): contadores diarios reiniciados` });
     onNewDay(ctx);
+    runRetention(ctx);
+    runGoalDirector(ctx);
   }
 
   // 2) Tope de presupuesto: pausa a los agentes que generan coste

@@ -33,12 +33,14 @@ export function betaSample(rng: Rng, a: number, b: number): number {
 
 const sampleArm = (rng: Rng, v: Arm) => betaSample(rng, 1 + v.replies, 1 + Math.max(0, v.sent - v.replies));
 
-/** Elige la variante para el próximo envío (Thompson sampling). */
-export function thompsonPick<T extends Arm>(arms: readonly T[], rng: Rng): T {
+/** Elige la variante para el próximo envío (Thompson sampling). `prior` añade pseudo-respuestas/pseudo-fallos
+ * (p. ej. lo aprendido en otras empresas): pesa al principio y se diluye en cuanto hay datos propios. */
+export function thompsonPick<T extends Arm>(arms: readonly T[], rng: Rng, prior?: (a: T) => { a: number; b: number } | null): T {
   if (arms.length === 1) return arms[0]!;
   let best = arms[0]!, top = -1;
   for (const a of arms) {
-    const s = sampleArm(rng, a);
+    const p = prior?.(a);
+    const s = p ? betaSample(rng, 1 + p.a + a.replies, 1 + p.b + Math.max(0, a.sent - a.replies)) : sampleArm(rng, a);
     if (s > top) { top = s; best = a; }
   }
   return best;

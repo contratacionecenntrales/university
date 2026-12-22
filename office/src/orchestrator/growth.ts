@@ -4,7 +4,7 @@ import { upsertByTitle } from "@/brain/shared-brain";
 import type { WeeklyReport } from "@/domain/types";
 import { uid } from "@/lib/sim";
 
-import { cooldown, createDecision, emit, type TickCtx } from "./context";
+import { emit, type TickCtx } from "./context";
 import { findBottleneck } from "./economics";
 import { churnClient, dayNumber } from "./money";
 
@@ -34,17 +34,7 @@ export function onNewDay(ctx: TickCtx): void {
       emit(ctx, { agentId: "closer", type: "task", message: `Baja de cliente: ${c.company}${c.guarantee && c.daysActive <= 30 ? " (garantía: se devuelve la primera cuota)" : ""}` });
       continue;
     }
-    if (c.health < 40 && cooldown(ctx, `risk-${c.id}`, d.policy.simTicksPerDay * 10)) {
-      createDecision(ctx, {
-        agentId: "closer", kind: "decide", risk: "low", dedupeKey: `risk-${c.id}`,
-        title: `Cliente en riesgo: ${c.company}`,
-        context: `Salud ${c.health}/100 tras ${c.daysActive} días. Cuota ${c.monthly} €/mes. Una llamada de éxito a tiempo evita la baja.`,
-        options: [
-          { id: "save", label: "Llamada de éxito", description: "Revisar resultados y resolver dudas", recommended: true, action: { type: "save_client", clientId: c.id } },
-          { id: "let", label: "Dejarlo estar", description: "Sin acción", action: { type: "noop" } },
-        ],
-      });
-    }
+    // El riesgo de baja (con motivos) y la ampliación los decide runRetention, en ambos modos
     // Testimonio: clientes contentos y con recorrido -> prueba social para todo el equipo
     if (d.policy.growth.testimonials && !c.testimonial && c.daysActive >= 5 && c.health >= 70 && ctx.rng.chance(0.4)) {
       c.testimonial = true;

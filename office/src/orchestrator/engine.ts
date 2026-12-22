@@ -12,6 +12,16 @@ import { upsertByTitle } from "@/brain/shared-brain";
 import type { AutonomyPolicy, Decision, HandoffStatus, Lead, OfficeSnapshot, PolicyPatch } from "@/domain/types";
 import { createRng, type Rng, uid } from "@/lib/sim";
 import type { InboundForm } from "@/lib/schemas";
+import { logDirector, touchHuman } from "./goals";
+import { type CallLog, type CallOutcome, OBJECTIONS, recordCall } from "./calls";
+
+const OUTCOME_LABEL: Record<CallOutcome, string> = { won: "ganado", visit: "visita", interested: "interesado", later: "más adelante", no: "no", no_answer: "no contesta" };
+import { applySignal, completeTask, type SignalKind } from "./retention";
+import { applyNetwork, contribution, type Contribution, type NetworkInsights } from "./network";
+
+const CALL_TO_STATUS: Record<CallOutcome, HandoffStatus | null> = { won: "won", visit: "visit", interested: "called", later: "later", no: "lost", no_answer: null };
+
+const EMERGENCY = "Parada de emergencia";
 
 import { applyCallOutcome, registerReply } from "@/agents/behaviors";
 import { countFunnel, createDecision, moveLead, pauseAgent, resumeAgent, type TickCtx } from "./context";
@@ -62,6 +72,7 @@ export class Engine {
       const now = this.clock().toISOString();
       const camp: Campaign = { ...structuredClone(c), ...(opts.signature?.trim() ? { signature: opts.signature.trim().slice(0, 600) } : {}) };
       d.campaign = camp;
+      touchHuman(d, now, `Campaña aplicada: ${camp.name}`);
       d.policy.handoff = { ...d.policy.handoff, enabled: true };
       d.policy.dailySendCap = cap;
       upsertByTitle(d, { category: "rule", priority: 5, title: `Campaña: ${camp.name}`, tags: ["campaña", camp.region],
@@ -91,6 +102,43 @@ export class Engine {
   }
 
   /** La persona actualiza un interesado: llamado, visita, ganado, más adelante (vuelve a nutrición) o descartado. */
+  /** Registra una llamada a un interesado: se analiza y el desenlace mueve la ficha (ganado, visita, más adelante…). */
+  async logCall(leadId: string, input: { outcome: CallOutcome; transcript: string; durationSec?: number | null }, by: string): Promise<CallLog> {
+    const log = await this.store.mutate((d) => {
+      const lead = d.leads.find((l) => l.id === leadId);
+      if (!lead?.handoff) throw new Error("Interesado no encontrado");
+      return structuredClone(recordCall(d, lead, { ...input, by, now: this.clock().toISOString() }));
+    });
+    const status = CALL_TO_STATUS[input.outcome];
+    const objs = log.analysis.objections.map((o) => OBJECTIONS.find((x) => x.id === o)?.label ?? o);
+    const note = `📞 Llamada: ${OUTCOME_LABEL[input.outcome]}${objs.length ? ` · objeciones: ${objs.join(", ")}` : ""}${log.analysis.nextStep ? ` · siguiente paso: ${log.analysis.nextStep}` : ""}`;
+    await this.updateHandoff(leadId, { ...(status ? { status } : {}), note: note.slice(0, 1000) }, by);
+    return log;
+  }
+
+  /** Cierra una tarea de cliente (llamada de éxito o ampliación) con su resultado real. */
+  async completeClientTask(clientId: string, taskId: string, result: "done" | "sold" | "declined" | "no_answer", by: string): Promise<void> {
+    await this.store.mutate((d) => {
+      const c = d.clients.find((x) => x.id === clientId);
+      if (!c) throw new Error("Cliente no encontrado");
+      const now = this.clock().toISOString();
+      completeTask(d, c, taskId, result, now);
+      d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: now, agentId: "closer", type: "task", message: `${c.company}: tarea cerrada por ${by} (${result})` });
+    });
+    await this.broadcast();
+  }
+
+  /** Aportación anónima de este espacio a la red (null si no comparte o es una demo). */
+  async networkContribution(): Promise<Contribution | null> {
+    if (this.mode !== "live") return null;
+    return this.store.read((d) => (d.policy.network?.share === false ? null : contribution(d)));
+  }
+
+  async setNetwork(n: NetworkInsights): Promise<void> {
+    await this.store.mutate((d) => applyNetwork(d, n, this.clock().toISOString()));
+    await this.broadcast();
+  }
+
   async updateHandoff(leadId: string, patch: { status?: HandoffStatus; note?: string; visitAt?: string | null }, by: string): Promise<void> {
     const toCrm = await this.store.mutate((d) => {
       const lead = d.leads.find((l) => l.id === leadId);
@@ -231,7 +279,11 @@ export class Engine {
       const growth = { ...d.policy.growth, ...(patch.growth ?? {}) };
       const handoff = { ...d.policy.handoff, ...(patch.handoff ?? {}) };
       const acquisition = { monthlySpendEur: { ...d.policy.acquisition.monthlySpendEur, ...(patch.acquisition?.monthlySpendEur ?? {}) } };
-      d.policy = { ...d.policy, ...patch, thresholds: t, timing, economics, growth, handoff, acquisition };
+      const goals = { ...d.policy.goals, ...(patch.goals ?? {}) };
+      const network = { ...d.policy.network, ...(patch.network ?? {}) };
+      if (goals.minDailySendCap > goals.maxDailySendCap) throw new Error("El mínimo de envíos diarios no puede superar el máximo");
+      d.policy = { ...d.policy, ...patch, thresholds: t, timing, economics, growth, handoff, acquisition, goals, network };
+      touchHuman(d, this.clock().toISOString(), `Cambio de política: ${Object.keys(patch).join(", ")}`);
       d.policy.tickMs = Math.min(60_000, Math.max(250, d.policy.tickMs));
       d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: new Date().toISOString(), agentId: "director", type: "system",
         message: `Política actualizada: ${Object.keys(patch).join(", ")}` });
@@ -254,6 +306,7 @@ export class Engine {
       if (enabled) acks[c] = { by, at: now }; else delete acks[c];
       d.policy.compliance = { ...d.policy.compliance, coldEmailAck: acks };
       for (const l of d.leads) if (l.metadata.legalHold) delete l.metadata.legalHold;
+      touchHuman(d, now, `Email en frío ${enabled ? "autorizado" : "retirado"} en ${c}`);
       d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: now, agentId: "director", type: "system",
         message: enabled ? `Email en frío autorizado en ${c} por ${by} (bajo su responsabilidad)` : `Email en frío desactivado en ${c} por ${by}` });
     });
@@ -277,7 +330,9 @@ export class Engine {
       });
     }
     const toCrm = await this.store.mutate((d) => {
+      const title = d.decisions.find((x) => x.id === decisionId)?.title ?? decisionId;
       resolveDecision(d, decisionId, optionId, "human", note);
+      touchHuman(d, this.clock().toISOString(), `Decisión resuelta por ${actor}: ${title}`);
       refreshStatuses(d);
       return takeCrmPending(d);
     });
@@ -292,11 +347,41 @@ export class Engine {
     }
   }
 
+  /** Parada de emergencia: todos los agentes en pausa y el piloto automático apagado, hasta que una persona lo reanude. */
+  async emergencyStop(by: string): Promise<void> {
+    await this.store.mutate((d) => {
+      const now = this.clock().toISOString();
+      d.policy.autopilot = false;
+      for (const a of d.agents) if (!a.pausedBy) pauseAgent(d, a.id, "human", EMERGENCY);
+      logDirector(d, now, "stop", `Parada de emergencia por ${by}`);
+      touchHuman(d, now, `Parada de emergencia por ${by}`, false);
+      d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: now, agentId: "director", type: "anomaly", message: `Parada de emergencia por ${by}: todos los agentes en pausa` });
+      refreshStatuses(d);
+    });
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    await this.broadcast();
+  }
+
+  /** Reanuda lo que paró la parada de emergencia (no toca otras pausas con su propio motivo). */
+  async resumeAfterEmergency(by: string): Promise<number> {
+    const n = await this.store.mutate((d) => {
+      const now = this.clock().toISOString();
+      const stopped = d.agents.filter((a) => a.pausedBy === "human" && a.pausedReason === EMERGENCY);
+      for (const a of stopped) resumeAgent(d, a.id);
+      touchHuman(d, now, `Reanudado tras la parada por ${by}`);
+      refreshStatuses(d);
+      return stopped.length;
+    });
+    await this.broadcast();
+    return n;
+  }
+
   async setAgentPaused(agentId: string, paused: boolean, reason = "Pausa manual"): Promise<void> {
     await this.store.mutate((d) => {
       const a = d.agents.find((x) => x.id === agentId);
       if (!a) throw new Error("Agente no encontrado");
       if (paused) pauseAgent(d, agentId, "human", reason); else resumeAgent(d, agentId);
+      touchHuman(d, this.clock().toISOString(), `${a.name} ${paused ? "pausado" : "reanudado"} a mano`);
       d.events.push({ id: uid("ev"), tick: d.counters.tick, timestamp: new Date().toISOString(), agentId, type: "status_change",
         message: `${a.name} ${paused ? "pausado" : "reanudado"} por humano${paused ? `: ${reason}` : ""}` });
       refreshStatuses(d);
@@ -437,9 +522,18 @@ export class Engine {
   }
 
   /** Desenlaces reales que llegan por webhook (respuesta, rebote, queja, llamada). */
-  async externalEvent(e: { type: "reply" | "bounce" | "spam" | "unsubscribe" | "call" | "meeting" | "payment" | "churn"; leadId?: string; email?: string; positive?: boolean; outcome?: string; objection?: string; showed?: boolean; amount?: number; text?: string; subject?: string }) {
+  async externalEvent(e: { type: "reply" | "bounce" | "spam" | "unsubscribe" | "call" | "meeting" | "payment" | "churn" | "signal"; signal?: SignalKind; value?: number; leadId?: string; email?: string; positive?: boolean; outcome?: string; objection?: string; showed?: boolean; amount?: number; text?: string; subject?: string }) {
     await this.store.mutate((d) => {
       const lead = d.leads.find((l) => (e.leadId && l.id === e.leadId) || (e.email && l.email?.toLowerCase() === e.email.toLowerCase()));
+      if (e.type === "signal") {
+        // Señales de clientes: el lead puede estar archivado, el cliente no
+        const client = d.clients.find((c) => c.status === "active" && (c.leadId === (lead?.id ?? e.leadId)));
+        if (!client) throw new Error("Cliente activo no encontrado para ese lead");
+        if (!e.signal) throw new Error("Falta signal");
+        if (e.signal === "nps" && (e.value === undefined || e.value > 10)) throw new Error("NPS entre 0 y 10");
+        applySignal(client, { at: this.clock().toISOString(), kind: e.signal, value: e.value ?? null });
+        return;
+      }
       if (!lead) throw new Error("Lead no encontrado");
       const ctx: TickCtx = { d, tick: d.counters.tick, now: new Date().toISOString(), rng: this.rng, connectors: this.connectors, mode: this.mode, work: new Map() };
       const sup = (v: string | null) => { if (v && !d.suppression.includes(v.toLowerCase())) d.suppression.push(v.toLowerCase()); };
@@ -448,7 +542,11 @@ export class Engine {
       else if (e.type === "bounce") { sup(lead.email); move("disqualified", "rebote (webhook)"); d.events.push({ id: uid("ev"), tick: ctx.tick, timestamp: ctx.now, agentId: "sequencer", type: "email_bounced", message: `Rebote: ${lead.email}`, payload: { leadId: lead.id, sourceId: lead.source } }); }
       else if (e.type === "spam") { sup(lead.email); move("unsubscribed", "queja de spam (webhook)"); d.events.push({ id: uid("ev"), tick: ctx.tick, timestamp: ctx.now, agentId: "sequencer", type: "spam_complaint", message: `Queja de spam: ${lead.company}`, payload: { leadId: lead.id } }); }
       else if (e.type === "unsubscribe") { sup(lead.email); sup(lead.phone); move("unsubscribed", "baja (webhook)"); }
-      else if (e.type === "call") applyCallOutcome(ctx, lead, e.outcome ?? "no_answer", e.objection);
+      else if (e.type === "call" && lead.handoff && e.text) {
+        // Transcripción de la centralita para un interesado: se analiza como una llamada registrada a mano
+        const outcome: CallOutcome = e.outcome === "interested" ? "interested" : e.outcome === "objection" ? "later" : e.outcome === "no_answer" ? "no_answer" : e.outcome ? "no" : "later";
+        recordCall(d, lead, { outcome, transcript: e.text, by: "centralita", now: ctx.now });
+      } else if (e.type === "call") applyCallOutcome(ctx, lead, e.outcome ?? "no_answer", e.objection);
       else if (e.type === "meeting" && lead.stage === "meeting") {
         // El calendario informa si se presentó; el Cierre actúa en su siguiente ciclo
         if (e.showed === false) lead.metadata.noShowReported = true; // el Cierre lo reagenda o lo da por perdido

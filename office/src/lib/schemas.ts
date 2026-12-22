@@ -59,7 +59,10 @@ export type InboundForm = Omit<InboundFormBodyT, "consent" | "hp" | "elapsedMs" 
 };
 
 export const ExternalEvent = z.object({
-  type: z.enum(["reply", "bounce", "spam", "unsubscribe", "call", "meeting", "payment", "churn"]),
+  type: z.enum(["reply", "bounce", "spam", "unsubscribe", "call", "meeting", "payment", "churn", "signal"]),
+  /** Señal de un cliente (type "signal"): uso (% de lo previsto), NPS (0-10), pago fallido, incidencia o acceso. */
+  signal: z.enum(["usage", "nps", "payment_failed", "ticket", "login"]).optional(),
+  value: z.number().min(0).max(1000).optional(),
   amount: z.number().min(0).max(1_000_000).optional(),
   showed: z.boolean().optional(),
   leadId: z.string().optional(),

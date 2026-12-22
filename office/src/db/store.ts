@@ -54,7 +54,9 @@ export function migrate(raw: Partial<OfficeData>, now = new Date().toISOString()
     growth: { ...base.policy.growth, ...(raw.policy?.growth ?? {}) },
     handoff: { ...base.policy.handoff, ...(raw.policy?.handoff ?? {}) },
     compliance: { ...base.policy.compliance, ...(raw.policy?.compliance ?? {}) },
-    acquisition: { monthlySpendEur: { ...(raw.policy?.acquisition?.monthlySpendEur ?? {}) } } };
+    acquisition: { monthlySpendEur: { ...(raw.policy?.acquisition?.monthlySpendEur ?? {}) } },
+    goals: { ...base.policy.goals, ...(raw.policy?.goals ?? {}) },
+    network: { ...base.policy.network, ...(raw.policy?.network ?? {}) } };
   d.counters = { ...base.counters, ...(raw.counters ?? {}) };
   d.counters.cooldowns ??= {};
   d.counters.archived ??= {};

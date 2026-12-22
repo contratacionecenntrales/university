@@ -6,6 +6,9 @@ import { type HandoffItem,
 
 import { channelHealth } from "@/agents/behaviors";
 import { engineOf } from "./attribution";
+import { goalStatus } from "./goals";
+import { callInsights } from "./calls";
+import { retentionView } from "./retention";
 
 import { economics } from "./economics";
 
@@ -63,6 +66,10 @@ export function buildSnapshot(d: Readonly<OfficeData>, mode: "simulation" | "liv
     connectors,
     economics: economics(d, mode),
     handoff: handoffItems(d),
+    callInsights: callInsights(d),
+    network: d.network ?? null,
+    retention: retentionView(d, d.events.at(-1)?.timestamp ?? new Date().toISOString()),
+    goals: goalStatus(d, mode, d.events.at(-1)?.timestamp ?? new Date().toISOString()),
     campaign: d.campaign ? { id: d.campaign.id, name: d.campaign.name, region: d.campaign.region, sectors: d.campaign.sectors.length,
       municipalities: d.campaign.municipalities.length, signatureSet: !d.campaign.signature.includes("[Tu nombre]") } : null,
     jarvis: {
@@ -77,9 +84,12 @@ const STATUS_ORDER: Record<string, number> = { ready: 0, called: 1, visit: 2, wo
 
 /** Interesados para la bandeja: primero los pendientes de llamar, los más recientes arriba. */
 export function handoffItems(d: Readonly<OfficeData>): HandoffItem[] {
+  const calls = new Map<string, HandoffItem["calls"]>();
+  for (const c of d.calls ?? []) calls.set(c.leadId, [{ at: c.at, outcome: c.outcome, techniques: c.analysis.techniques, objections: c.analysis.objections, nextStep: c.analysis.nextStep }, ...(calls.get(c.leadId) ?? [])]);
   return d.leads.filter((l) => l.handoff).map((l) => ({
     ...structuredClone(l.handoff!), leadId: l.id, company: l.company, sector: l.sector, city: l.city, contact: l.contact,
     phone: l.phone, email: l.email, website: typeof l.metadata.website === "string" ? l.metadata.website : null,
     referralCode: typeof l.metadata.referralCode === "string" ? l.metadata.referralCode : null, origin: engineOf(l),
+    calls: (calls.get(l.id) ?? []).slice(0, 10),
   })).sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || b.readyAt.localeCompare(a.readyAt)).slice(0, 200);
 }

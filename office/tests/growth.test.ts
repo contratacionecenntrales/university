@@ -15,6 +15,7 @@ import { clientsSummary, economics, segmentRows } from "@/orchestrator/economics
 import { Engine } from "@/orchestrator/engine";
 import { onNewDay, weeklyReport } from "@/orchestrator/growth";
 import { churnClient, closeDeal, ensureOfferTest, pickOfferVariant } from "@/orchestrator/money";
+import { runRetention } from "@/orchestrator/retention";
 
 import { checkInvariants } from "./invariants";
 
@@ -180,7 +181,9 @@ describe("salud, riesgo y bajas", () => {
     const d = createInitialData();
     closeDeal(d, lead({ company: "Dental Riesgo" }), "x");
     d.clients[0]!.health = 35;
-    onNewDay(ctxFor(d, scripted([], 0.99)));
+    const ctx = ctxFor(d, scripted([], 0.99));
+    onNewDay(ctx);
+    runRetention(ctx); // el riesgo de baja (con motivos) lo evalúa la retención cada día
     const dec = d.decisions.find((x) => x.title.includes("Dental Riesgo"))!;
     expect(dec.risk).toBe("low");
     expect(clientsSummary(d).atRiskList[0]!.company).toBe("Dental Riesgo");
